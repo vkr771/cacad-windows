@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
 using SkiaSharp;
@@ -12,9 +12,18 @@ public sealed class Features : IDisposable
     private readonly IslandWindow _w;
     private SettingsStore S => _w.Settings;
 
+    /// <summary>Calendar heads-ups.</summary>
+    public Agenda Agenda { get; }
+
     public Features(IslandWindow w)
     {
         _w = w;
+        Agenda = new Agenda(w);
+        PhoneAudio.Instance.Start();
+        PhoneAudio.Instance.Changed += () =>
+        {
+            try { _w.BeginInvoke(() => { if (PhoneAudio.Instance.Connected is { } n) _w.Toast("smartphone", $"{n} plays through this PC", new SKColor(90, 160, 255), null, 3000); _w.Invalidate(); }); } catch { }
+        };
         _w.Clipboard.Changed += OnClipboard;
         StartDownloads();
         RunDemos();
@@ -23,6 +32,16 @@ public sealed class Features : IDisposable
     /// <summary>Dev hook: CACAD_DEMO="charging,timer,focus" shows those activities at start, to see them on demand.</summary>
     private void RunDemos()
     {
+        // CACAD_LOCALSEND_TEST=file (with CACAD_LOCALSEND_SELF=1 to allow this PC's own LocalSend): find devices and
+        // send the file to the first one, logging what happened.
+        if (Environment.GetEnvironmentVariable("CACAD_LOCALSEND_TEST") is { Length: > 0 } lsFile)
+            _ = Task.Run(async () =>
+            {
+                await LocalSend.Instance.Discover(force: true);
+                var devs = LocalSend.Instance.Devices;
+                File.AppendAllText(Path.Combine(SettingsStore.DataDir, "localsend.log"), $"{DateTime.Now:HH:mm:ss} found {devs.Count}: {string.Join(", ", devs.Select(d => $"{d.Alias} {d.Ip}:{d.Port} {(d.Https ? "https" : "http")}"))}\r\n");
+                if (devs.Count > 0 && lsFile != "discover") _w.BeginInvoke(() => PhoneSend.Send(_w, devs[0], new[] { lsFile }));
+            });
         var demos = Environment.GetEnvironmentVariable("CACAD_DEMO");
         if (string.IsNullOrEmpty(demos)) return;
         foreach (var d in demos.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
@@ -31,6 +50,8 @@ public sealed class Features : IDisposable
                 case "charging": ShowCharging(0.82f); break;
                 case "timer": StartTimer(TimeSpan.FromSeconds(95), "Tea"); break;
                 case "focus": StartFocus(); break;
+                case "stopwatch": StartStopwatch(); break;
+                case "meeting": Agenda.Demo(); break;
             }
     }
 
@@ -41,6 +62,7 @@ public sealed class Features : IDisposable
         if (++_tick % 4 == 0)
         {
             PollCharging();
+            Agenda.Poll();
         }
         if (_tick % 8 == 0) PollCall();
     }
@@ -86,24 +108,141 @@ public sealed class Features : IDisposable
         return any ? TimeSpan.FromSeconds(total) : null;
     }
 
+    // A paused timer keeps what was left; tapping the pill pauses and resumes it.
+    private TimeSpan? _timerPaused;
+    private TimeSpan TimerLeft => _timerPaused ?? _timerEnd - DateTime.Now;
+
     public void StartTimer(TimeSpan length, string label)
     {
         _timerLength = length;
         _timerEnd = DateTime.Now + length;
         _timerLabel = label;
+        _timerPaused = null;
         _w.StartActivity(new LiveActivity
         {
             Id = "timer",
             Priority = 50,
-            Icon = "clock",
+            Icon = "timer",
             Color = Orange,
-            Title = () => _timerLabel,
-            Value = () => G.FormatTime(Math.Ceiling((_timerEnd - DateTime.Now).TotalSeconds)),
-            Progress = () => (float)(1 - (_timerEnd - DateTime.Now).TotalSeconds / _timerLength.TotalSeconds),
+            Title = () => _timerPaused != null ? $"{_timerLabel} · paused" : _timerLabel,
+            Value = () => G.FormatTime(Math.Ceiling(Math.Max(0, TimerLeft.TotalSeconds))),
+            Progress = () => (float)(1 - TimerLeft.TotalSeconds / _timerLength.TotalSeconds),
+            Click = ToggleTimer,
+            Menu = () => new (string, Action)[]
+            {
+                (_timerPaused != null ? "Resume timer" : "Pause timer", ToggleTimer),
+                ("Add 1 minute", () => AddToTimer(TimeSpan.FromMinutes(1))),
+                ("Add 5 minutes", () => AddToTimer(TimeSpan.FromMinutes(5))),
+            },
             Stop = ("Stop timer", () => _w.EndActivity("timer")),
             Interval = 0.25,
-            Width = 260,
+            Width = 270,
+            Draw = (c, w, h, a, t) => DrawCountdown("timer", c, w, h, a, t, _timerPaused != null),
         });
+    }
+
+    private void ToggleTimer()
+    {
+        if (_timerPaused is { } left) { _timerEnd = DateTime.Now + left; _timerPaused = null; }
+        else _timerPaused = _timerEnd - DateTime.Now;
+        _w.Invalidate();
+    }
+
+    private void AddToTimer(TimeSpan more)
+    {
+        if (_timerPaused is { } left) _timerPaused = left + more; else _timerEnd += more;
+        _timerLength += more;
+        _w.Invalidate();
+    }
+
+    /// <summary>The standard row, plus a thin line along the bottom of the pill that runs out with the time; while
+    /// paused the numbers breathe.</summary>
+    private void DrawCountdown(string id, SKCanvas c, float w, float h, float a, double t, bool paused)
+    {
+        var act = _w.FindActivity(id);
+        if (act == null) return;
+        var draw = act.Draw;
+        act.Draw = null;
+        float breathe = paused ? 0.55f + 0.45f * MathF.Abs(MathF.Sin((float)t * 2.2f)) : 1;
+        ActivityView.Draw(c, act, w, h, a * breathe, t);
+        act.Draw = draw;
+        if (act.Progress?.Invoke() is { } p && !float.IsNaN(p))
+        {
+            float left = -w / 2 + 16, width = w - 32, k = Math.Clamp(1 - p, 0, 1);
+            G.Fill(c, SKRect.Create(left, h - 3.2f, width, 2), 1, G.White(0.10f * a));
+            G.Fill(c, SKRect.Create(left, h - 3.2f, width * k, 2), 1, act.Color.WithAlpha(G.A(0.9f * a)));
+        }
+    }
+
+    // ---------- stopwatch ----------
+
+    private DateTime _swStart;
+    private TimeSpan _swBanked;      // time counted before the last pause
+    private bool _swRunning;
+    private int _swLaps;
+
+    private TimeSpan SwElapsed => _swBanked + (_swRunning ? DateTime.Now - _swStart : TimeSpan.Zero);
+
+    private static string Stopwatch(TimeSpan t) => t.TotalHours >= 1 ? $"{(int)t.TotalHours}:{t.Minutes:00}:{t.Seconds:00}" : $"{t.Minutes}:{t.Seconds:00}.{t.Milliseconds / 100}";
+
+    public void StartStopwatch()
+    {
+        _swStart = DateTime.Now;
+        _swBanked = TimeSpan.Zero;
+        _swRunning = true;
+        _swLaps = 0;
+        _w.StartActivity(new LiveActivity
+        {
+            Id = "stopwatch",
+            Priority = 48,
+            Icon = "timer",
+            Color = new SKColor(255, 214, 102),
+            Title = () => _swRunning ? (_swLaps > 0 ? $"Stopwatch · lap {_swLaps + 1}" : "Stopwatch") : "Stopwatch · paused",
+            Value = () => Stopwatch(SwElapsed),
+            Click = ToggleStopwatch,
+            Menu = () => new (string, Action)[]
+            {
+                (_swRunning ? "Pause stopwatch" : "Resume stopwatch", ToggleStopwatch),
+                ("Lap", Lap),
+            },
+            Stop = ("Stop stopwatch", () =>
+            {
+                var total = SwElapsed;
+                _w.EndActivity("stopwatch");
+                _w.Toast("timer", $"Stopwatch · {Stopwatch(total)}", new SKColor(255, 214, 102), ms: 4000);
+            }),
+            Interval = 0.1,
+            Width = 270,
+            Draw = (c, w, h, a, t) =>
+            {
+                var act = _w.FindActivity("stopwatch");
+                if (act == null) return;
+                var draw = act.Draw;
+                act.Draw = null;
+                float breathe = _swRunning ? 1 : 0.55f + 0.45f * MathF.Abs(MathF.Sin((float)t * 2.2f));
+                ActivityView.Draw(c, act, w, h, a * breathe, t);
+                act.Draw = draw;
+                // A dot that runs round the icon once a second, like a sweep hand.
+                if (_swRunning)
+                {
+                    float ang = (float)(SwElapsed.TotalSeconds % 1 * Math.PI * 2 - Math.PI / 2);
+                    G.Circle(c, -w / 2 + 20 + 13.5f * MathF.Cos(ang), h / 2 + 13.5f * MathF.Sin(ang), 1.8f, act.Color.WithAlpha(G.A(a)));
+                }
+            },
+        });
+    }
+
+    private void ToggleStopwatch()
+    {
+        if (_swRunning) { _swBanked += DateTime.Now - _swStart; _swRunning = false; }
+        else { _swStart = DateTime.Now; _swRunning = true; }
+        _w.Invalidate();
+    }
+
+    private void Lap()
+    {
+        _swLaps++;
+        _w.Toast("timer", $"Lap {_swLaps} · {Stopwatch(SwElapsed)}", new SKColor(255, 214, 102), ms: 1800);
     }
 
     public void StartFocus()
@@ -131,7 +270,7 @@ public sealed class Features : IDisposable
     private void PollTimers()
     {
         var now = DateTime.Now;
-        if (_w.FindActivity("timer") != null && now >= _timerEnd)
+        if (_w.FindActivity("timer") != null && _timerPaused == null && now >= _timerEnd)
         {
             _w.EndActivity("timer");
             Chime();
@@ -161,6 +300,30 @@ public sealed class Features : IDisposable
             else System.Media.SystemSounds.Asterisk.Play();
         }
         catch { }
+    }
+
+    /// <summary>The island's right-click menu: the next event, and playing a phone's music through the PC.</summary>
+    public void AddMenuItems(ContextMenuStrip menu)
+    {
+        if (S.CalendarPeeks && Agenda.Next is { } m && m.Start.Date <= DateTime.Today.AddDays(1))
+        {
+            string when = m.Start.Date == DateTime.Today ? m.Start.ToString(S.Clock24h ? "HH:mm" : "h:mm tt") : "tomorrow " + m.Start.ToString(S.Clock24h ? "HH:mm" : "h:mm tt");
+            string label = $"Next: {(m.Title.Length > 28 ? m.Title[..27] + "…" : m.Title)} · {when}";
+            menu.Items.Add(label, null, (_, _) => { if (m.Link != null) Shell.Open(m.Link); else Agenda.OpenCalendar(); });
+        }
+        var phone = PhoneAudio.Instance;
+        if (phone.Connected is { } on)
+            menu.Items.Add($"Stop playing {on} here", null, (_, _) => phone.Disconnect());
+        else
+            foreach (var (id, name) in phone.Devices.Take(3))
+            {
+                string dev = id, nm = name;
+                menu.Items.Add($"Play {name}'s audio here", null, async (_, _) =>
+                {
+                    _w.Toast("smartphone", $"Connecting to {nm}…", null, null, 2500);
+                    if (!await phone.Connect(dev)) _w.Toast("x", $"Couldn't reach {nm} · is its Bluetooth on?", null, null, 4000);
+                });
+            }
     }
 
     // ---------- colour picker ----------
@@ -390,18 +553,66 @@ public sealed class Features : IDisposable
 
     private PowerLineStatus _line = SystemInformation.PowerStatus.PowerLineStatus;
 
+    // Battery warnings are given once per discharge; plugging in resets them.
+    private bool _warned20, _warned10, _fullShown, _batterySeen;
+
     private void PollCharging()
     {
         var ps = SystemInformation.PowerStatus;
         var line = ps.PowerLineStatus;
         bool pluggedIn = line == PowerLineStatus.Online && _line == PowerLineStatus.Offline;
+        bool unplugged = line == PowerLineStatus.Offline && _line == PowerLineStatus.Online;
         _line = line;
         var act = _w.FindActivity("charging");
         if (act != null && (DateTime.Now - act.Started).TotalSeconds > 3.4) _w.EndActivity("charging");
-        if (!pluggedIn || !S.ChargingAnimation) return;
-        bool battery = ps.BatteryChargeStatus != BatteryChargeStatus.NoSystemBattery && ps.BatteryChargeStatus != BatteryChargeStatus.Unknown;
+        bool battery = ps.BatteryChargeStatus != BatteryChargeStatus.NoSystemBattery && ps.BatteryChargeStatus != BatteryChargeStatus.Unknown
+                       && ps.BatteryLifePercent is > 0 and <= 1;
         if (!battery) return;
-        ShowCharging(Math.Clamp(ps.BatteryLifePercent, 0f, 1f));
+        float level = Math.Clamp(ps.BatteryLifePercent, 0f, 1f);
+        int pct = (int)Math.Round(level * 100);
+        if (!_batterySeen)
+        {
+            // How things stood when cacad started is not news (already full, already low and warned by Windows).
+            _batterySeen = true;
+            _fullShown = line == PowerLineStatus.Online && pct >= 100;
+            _warned20 = line == PowerLineStatus.Offline && pct <= 20;
+            _warned10 = line == PowerLineStatus.Offline && pct <= 10;
+            return;
+        }
+        if (pluggedIn)
+        {
+            _warned20 = _warned10 = false;
+            if (S.ChargingAnimation) ShowCharging(level);
+        }
+        if (!S.BatteryPeeks) return;
+        if (unplugged)
+        {
+            _fullShown = false;
+            int secs = ps.BatteryLifeRemaining;
+            string left = secs > 0 ? $" · about {(secs >= 3600 ? $"{secs / 3600}h {secs % 3600 / 60:00}m" : $"{secs / 60} min")} left" : "";
+            _w.Toast("battery", $"On battery · {pct}%{left}", pct <= 20 ? Red : null, ms: 3200);
+            return;
+        }
+        if (line == PowerLineStatus.Offline)
+        {
+            if (pct <= 10 && !_warned10)
+            {
+                _warned10 = _warned20 = true;
+                _w.Toast("battery-low", $"Battery at {pct}% · plug in soon", Red, ms: 6000);
+                _w.Companion?.Pulse("critical");
+            }
+            else if (pct <= 20 && !_warned20)
+            {
+                _warned20 = true;
+                _w.Toast("battery-low", $"Battery low · {pct}%", Orange, ms: 4500);
+                _w.Companion?.Pulse("sweat");
+            }
+        }
+        else if (pct >= 100 && !_fullShown)
+        {
+            _fullShown = true;
+            _w.Toast("battery-charging", "Fully charged · you can unplug", Green, ms: 4000);
+        }
     }
 
     /// <summary>A green surge sweeps across the pill and leaves it filled to the battery level.</summary>

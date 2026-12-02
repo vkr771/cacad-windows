@@ -1,4 +1,4 @@
-using SkiaSharp;
+﻿using SkiaSharp;
 
 namespace Cacad;
 
@@ -36,11 +36,12 @@ public static class Themes
         new("rose", "Rosé", new(0xFF30101E), new(0x4DE8B4A0), new(0xFFFF8FB1), "hearts", Ambience.Hearts, Surface: "rose"),
         new("lavender", "Lavender", new(0xFF1A1230), new(0x4DC3A6FF), new(0xFFC3A6FF), "wave", Ambience.Stars, Surface: "lavender"),
         new("sakura", "Sakura", new(0xFF26101E), new(0x4DFFC4D2), new(0xFFFFB7C5), "wave", Ambience.Petals, Surface: "sakura"),
+        new("album", "Album", new(0xFF16161A), new(0x30FFFFFF), SKColors.White, "wave", Surface: "album"),
         new("manga", "Manga", new(0xFF0E0D10), new(0x59FFFFFF), new(0xFFFF4F5E), "wave", Surface: "manga"),
     };
 
     /// <summary>"wallpaper" was replaced by Custom.</summary>
-    public static Theme Get(string? id) => id is "custom" or "wallpaper" ? CustomSurface.Theme() : All.FirstOrDefault(t => t.Id == Renamed(id)) ?? All[0];
+    public static Theme Get(string? id) => id is "custom" or "wallpaper" ? CustomSurface.Theme() : id == "album" ? AlbumSurface.Theme() : All.FirstOrDefault(t => t.Id == Renamed(id)) ?? All[0];
 
     /// <summary>Surfaces that were retired map to the nearest one now.</summary>
     public static string? Renamed(string? id) => id switch { "neon" or "titanium" => "obsidian", "peach" => "sunset", _ => id };

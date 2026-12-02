@@ -1,4 +1,4 @@
-using SkiaSharp;
+﻿using SkiaSharp;
 
 namespace Cacad;
 
@@ -18,6 +18,8 @@ public sealed class LiveActivity
     public Action? Click { get; set; }
     /// <summary>Offered on the right-click menu, e.g. "Stop timer".</summary>
     public (string label, Action act)? Stop { get; set; }
+    /// <summary>More things it offers on the right-click menu (pause, add a minute...), each read when the menu opens.</summary>
+    public Func<IEnumerable<(string label, Action act)>>? Menu { get; set; }
     public float Width { get; set; } = 300;
     /// <summary>Seconds between frames this needs (it animates even when nothing else does).</summary>
     public double Interval { get; set; } = 1 / 30.0;

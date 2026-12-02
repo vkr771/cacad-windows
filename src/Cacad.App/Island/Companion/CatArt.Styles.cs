@@ -87,6 +87,7 @@ public static partial class CatArt
         _handC = Mix(Coat, SKColors.White, Dark ? 0.15f : 0.05f);
         if (ball) { Loaf(c, a, t); c.Restore(); return; }
 
+        SmoothOutfitBack(c, a, t);
         if (pose.Worn is "headphones" or "headset") Band(c, a);
         using var head = HeadShape(earTwitch, out var inner);
         if (_sp.Id == "panda") PandaEars(c, a);
@@ -100,12 +101,13 @@ public static partial class CatArt
         Markings(c, head, a);
         if (_sp.Id == "dog") FloppyEars(c, a, t);
         if (_sp.Whiskers) StyledWhiskers(c, a);
+        SmoothOutfitMid(c, a);
         StyledFace(c, face, a, t);
         c.Save();
         if (pose.Worn == "glasses") c.Translate(0, _eyeY - EyeY);
         Worn(c, pose.Worn, a, t);
         c.Restore();
-        if (HatId != null && pose.Worn is not ("hardhat" or "partyhat")) GirlHat(c, HatId, a, t);
+        SmoothOutfitFront(c, pose, a, t);
         c.Restore();
     }
 

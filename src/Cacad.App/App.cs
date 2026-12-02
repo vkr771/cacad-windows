@@ -1,4 +1,4 @@
-namespace Cacad;
+﻿namespace Cacad;
 
 internal sealed class App : ApplicationContext
 {
@@ -15,6 +15,18 @@ internal sealed class App : ApplicationContext
 
         _island = new IslandWindow(_settings);
         _settingsForm = new SettingsForm(_settings, _island);
+        if (Environment.GetEnvironmentVariable("CACAD_PROMPT_TEST") is { Length: > 0 })
+        {
+            var ask = new System.Windows.Forms.Timer { Interval = 1500 };
+            ask.Tick += (_, _) => { ask.Dispose(); InputDialog.Ask("Your birthday", "Month-day, e.g. 03-27 (leave empty to clear)", Themes.Get(_settings.ThemeId)); };
+            ask.Start();
+        }
+        if (Environment.GetEnvironmentVariable("CACAD_SETTINGS_SHOTS") is { Length: > 0 } shots)
+        {
+            var go = new System.Windows.Forms.Timer { Interval = 1500 };
+            go.Tick += (_, _) => { go.Dispose(); _settingsForm.DevShots(shots); };
+            go.Start();
+        }
 
         _island.Show();          // layered window; WS_EX_NOACTIVATE keeps focus
         new Updater(_settings, _island).AfterStart(updated);

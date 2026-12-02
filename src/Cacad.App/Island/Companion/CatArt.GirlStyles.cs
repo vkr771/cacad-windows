@@ -29,6 +29,7 @@ public static partial class CatArt
         var skin = GirlSkin;
         _handC = skin;
 
+        SmoothOutfitBack(c, a, t);
         if (pose.Worn is "headphones" or "headset") Band(c, a);
 
         // The hair behind, and her cat or fox ears.
@@ -62,6 +63,7 @@ public static partial class CatArt
             }
         }
 
+        SmoothOutfitMid(c, a);
         StyledFace(c, face, a, t);
         using (var bangs = BangsPath()) PaintHair(c, bangs, a, false);
         Accessory(c, a, t);
@@ -69,7 +71,7 @@ public static partial class CatArt
         if (pose.Worn == "glasses") c.Translate(0, _eyeY - EyeY);
         Worn(c, pose.Worn, a, t);
         c.Restore();
-        if (HatId != null && pose.Worn is not ("hardhat" or "partyhat")) GirlHat(c, HatId, a, t);
+        SmoothOutfitFront(c, pose, a, t);
         _girl = false;
         c.Restore();
     }

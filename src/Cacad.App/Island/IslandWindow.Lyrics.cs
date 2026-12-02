@@ -12,17 +12,12 @@ public sealed partial class IslandWindow
     private DateTime _lyricDue = DateTime.MaxValue;
     private float _lyricW;                 // the pill width this song's lyrics want (from its longest line)
 
-    // Some players never report how far into the song they are. For those, the island keeps its own clock from
-    // when the track started, paused while the music is paused.
-    private double _ownBase;
-    private DateTime? _ownSince;
-
     private const float LyricSize = 12.5f, LyricMin = 300, LyricMax = 440;
     private float CoverW => 24 + 6 + 10;    // cover and its gaps, left of the text
     private float VisW => 34;               // the visualizer and its gap, right of the text
 
-    private bool HasTimeline => Media.Duration > 0;
-    public double LyricPos => HasTimeline ? Media.Position : _ownBase + (_ownSince is { } s ? (DateTime.Now - s).TotalSeconds : 0);
+    // For players that report no position, Media keeps its own clock from when the track started.
+    public double LyricPos => Media.Position;
 
     private bool LyricsShown => Settings.Lyrics && Media.IsPlaying && Lyrics.Current != null;
 
@@ -31,6 +26,8 @@ public sealed partial class IslandWindow
         Lyrics.Changed += () =>
         {
             _lyricW = 0;
+            // Players that report no length borrow the song's length from the lyrics database, for the progress bar.
+            Media.FallbackLength = Lyrics.Current?.Length ?? 0;
             if (Lyrics.Current is { } song)
             {
                 float longest = 0;
@@ -45,8 +42,7 @@ public sealed partial class IslandWindow
         };
     }
 
-    /// <summary>From the housekeeping poll: look up the song a moment after it changes (so its length has arrived),
-    /// and keep the fallback clock.</summary>
+    /// <summary>From the housekeeping poll: look up the song a moment after it changes (so its length has arrived).</summary>
     private void PollLyrics()
     {
         if (!Settings.Lyrics || !Media.HasSession) { Lyrics.Clear(); _lyricTrack = -1; return; }
@@ -54,16 +50,11 @@ public sealed partial class IslandWindow
         {
             _lyricTrack = Media.TrackVersion;
             _lyricDue = DateTime.Now.AddSeconds(1.2);
-            _ownBase = 0;
-            _ownSince = Media.IsPlaying ? DateTime.Now : null;
         }
-        // The fallback clock runs only while playing.
-        if (Media.IsPlaying && _ownSince == null) _ownSince = DateTime.Now;
-        if (!Media.IsPlaying && _ownSince is { } since) { _ownBase += (DateTime.Now - since).TotalSeconds; _ownSince = null; }
         if (DateTime.Now >= _lyricDue)
         {
             _lyricDue = DateTime.MaxValue;
-            Lyrics.Request(Media.Title, Media.Artist, Media.AppId, Media.Duration, a => BeginInvoke(a));
+            Lyrics.Request(Media.Title, Media.Artist, Media.AppId, Media.ReportedLength, a => BeginInvoke(a));
         }
     }
 

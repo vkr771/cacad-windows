@@ -1,4 +1,4 @@
-using SkiaSharp;
+﻿using SkiaSharp;
 
 namespace Cacad;
 
@@ -219,6 +219,7 @@ half4 main(float2 fc) {
     {
         null => double.MaxValue,
         "manga" => Manga.Interval,
+        "album" => AlbumSurface.Interval(IslandWindow.Instance?.Time ?? 0),
         _ => Defs.TryGetValue(t.Surface, out var d) ? d.Interval : double.MaxValue,
     };
 
@@ -235,6 +236,7 @@ half4 main(float2 fc) {
         string id = theme.Surface!;
         if (id == "custom") { CustomSurface.Draw(c, w, h); return; }
         if (id == "manga") { Manga.Draw(c, w, h, time, open); return; }
+        if (id == "album") { AlbumSurface.Draw(c, w, h, time, open); return; }
         var effect = Effect(id);
         if (effect != null && Defs.TryGetValue(id, out var def))
         {

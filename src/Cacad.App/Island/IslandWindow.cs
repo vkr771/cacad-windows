@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using SkiaSharp;
 
 namespace Cacad;
@@ -37,6 +37,8 @@ public sealed partial class IslandWindow : Form, IIslandHost
     private readonly System.Windows.Forms.Timer _poll = new() { Interval = 250 };
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private double _lastFrame, _lastDraw, _t;
+    /// <summary>Seconds of animation time (what surfaces and faces are drawn at).</summary>
+    public double Time => _t;
     private bool _dirty = true;
 
     // ---------- pointer ----------
@@ -87,6 +89,7 @@ public sealed partial class IslandWindow : Form, IIslandHost
         if (settings.ThemeId == "wallpaper") settings.ThemeId = "custom";
         settings.ThemeId = Themes.Renamed(settings.ThemeId) ?? "black";
         CustomSurface.Settings = settings;
+        AlbumSurface.Media = Media;
         Weather = new WeatherService(settings);
         Weather.Changed += OnWeather;
         ClockFaces.Weather = () => Weather.Current;
@@ -125,12 +128,17 @@ public sealed partial class IslandWindow : Form, IIslandHost
         Size = new Size(40, 40);
 
         // A tappable toast holds the pill closed: hovering it to tap must not open the card.
-        _enter.Tick += (_, _) => { _enter.Stop(); if (_pointer != null && _mode != Mode.Card && !(_mode == Mode.Toast && _toastAction != null)) OpenFromPill(); };
+        _enter.Tick += (_, _) => { _enter.Stop(); if (_pointer != null && _mode != Mode.Card && !(_mode == Mode.Toast && _toastAction != null) && !ActivityTakesClicks) OpenFromPill(); };
         WireGestures();
         _leave.Tick += (_, _) => { _leave.Stop(); MaybeClose(); };
         _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); _toastAction = null; if (_mode == Mode.Toast) SetMode(Mode.Pill); };
         _poll.Tick += (_, _) => UiProfile.Time("poll", OnPoll);
-        Media.Changed += Invalidate;
+        Media.Changed += () =>
+        {
+            // The Album surface takes its accent from the cover: a new song, a new accent.
+            if (AlbumSurface.AccentChanged(_theme)) _theme = Themes.Get(Settings.ThemeId);
+            Invalidate();
+        };
         WireLyrics();
         _poll.Start();
         _hoverWatch.Tick += (_, _) => UiProfile.Time("hover", WatchHover);
@@ -444,13 +452,15 @@ public sealed partial class IslandWindow : Form, IIslandHost
         _pollCount++;
         Features?.Poll();
         Notifier?.Poll();
+        if (_pollCount % 4 == 0) Media.Poll();
         PollLyrics();
         // Z3R rests when nothing is going on, and wakes the moment anything is.
         Z3R.Update(_pointer != null || _mode != Mode.Pill || Media.IsPlaying || CurrentActivity != null || _toastK > 0 || _captured);
         Weather.Poll(a => BeginInvoke(a));
         Companion?.Poll();
         // The real-sound visualizer listens only while the pill shows it.
-        bool listen = Settings.RealVisualizer && Media.IsPlaying && !Hidden && _mode != Mode.Card;
+        // (and on the card while the cover dances to the beat)
+        bool listen = Media.IsPlaying && !Hidden && (Settings.RealVisualizer && _mode != Mode.Card || Settings.CoverMotion == "beat" && _shown is MusicPanel);
         if (listen) Loopback.Start(); else Loopback.Stop();
         int minute = DateTime.Now.Minute;
         if (minute != _lastMinute) { _lastMinute = minute; Invalidate(); }
@@ -725,6 +735,7 @@ public sealed partial class IslandWindow : Form, IIslandHost
                 act();
                 return;
             }
+            if (ActivityTakesClicks && CurrentActivity?.Click is { } tap) { tap(); Invalidate(); return; }
             _enter.Stop();
             OpenFromPill();
             return;
@@ -789,6 +800,7 @@ public sealed partial class IslandWindow : Form, IIslandHost
         e.Effect = DragDropEffects.Copy;
         _dragOver = true;
         _leave.Stop();
+        if (Settings.LocalSend) _ = LocalSend.Instance.Discover();
         var shelf = _panels.First(p => p is ShelfPanel);
         if (_mode != Mode.Card) { _panel = _shown = shelf; SetMode(Mode.Card); }
         else Choose(shelf);
@@ -798,11 +810,14 @@ public sealed partial class IslandWindow : Form, IIslandHost
     {
         base.OnDragOver(e);
         e.Effect = e.Data?.GetDataPresent(DataFormats.FileDrop) == true ? DragDropEffects.Copy : DragDropEffects.None;
+        _shown.DragOver(ToCard(ToIsland(PointToClient(new Point(e.X, e.Y)))));
+        Invalidate();
     }
 
     protected override void OnDragLeave(EventArgs e)
     {
         base.OnDragLeave(e);
+        foreach (var panel in _panels) panel.DragOver(null);
         _dragOver = false;
         _pointer = null;
         ScheduleClose();
@@ -818,6 +833,7 @@ public sealed partial class IslandWindow : Form, IIslandHost
             shelf.Drop(files);
             if (_shown != shelf) Choose(shelf);
         }
+        foreach (var panel in _panels) panel.DragOver(null);
     }
 
     // ---------- menu ----------
@@ -829,14 +845,17 @@ public sealed partial class IslandWindow : Form, IIslandHost
         var font = Fonts.UiFont(9.5f);
         if (font != null) menu.Font = font;
         // What is running can be stopped from here.
-        foreach (var act in _activities.Where(a => a.Stop != null).ToList())
+        bool any = false;
+        foreach (var act in _activities.Where(a => a.Stop != null || a.Menu != null).OrderByDescending(a => a.Priority).ToList())
         {
-            var (label, stop) = act.Stop!.Value;
-            menu.Items.Add(label, null, (_, _) => stop());
+            if (act.Menu != null) foreach (var (label, run) in act.Menu()) { menu.Items.Add(label, null, (_, _) => run()); any = true; }
+            if (act.Stop is { } st) { var (label, stop) = st; menu.Items.Add(label, null, (_, _) => stop()); any = true; }
         }
-        if (_activities.Any(a => a.Stop != null)) menu.Items.Add(new ToolStripSeparator());
+        if (any) menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Focus for 25 minutes", null, (_, _) => Features?.StartFocus());
         menu.Items.Add("Timer…", null, (_, _) => Features?.PromptTimer());
+        if (FindActivity("stopwatch") == null) menu.Items.Add("Stopwatch", null, (_, _) => Features?.StartStopwatch());
+        Features?.AddMenuItems(menu);
         menu.Items.Add("Pick a colour", null, (_, _) => Features?.PickColour());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Settings…", null, (_, _) => SettingsForm.Instance?.ShowAndFocus());

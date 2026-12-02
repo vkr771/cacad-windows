@@ -1,4 +1,4 @@
-using SkiaSharp;
+﻿using SkiaSharp;
 
 namespace Cacad;
 
@@ -15,6 +15,10 @@ public sealed partial class IslandWindow
 
     /// <summary>The activity the pill shows: the highest priority, then the newest.</summary>
     public LiveActivity? CurrentActivity => _activities.OrderByDescending(a => a.Priority).ThenByDescending(a => a.Started).FirstOrDefault();
+
+    /// <summary>The pill shows an activity that does something when tapped (pause a timer, join a meeting): then
+    /// resting the pointer on it does not open the card, so it can be tapped. Clicking elsewhere still works as usual.</summary>
+    private bool ActivityTakesClicks => _mode == Mode.Pill && CurrentActivity?.Click != null;
 
     public LiveActivity? FindActivity(string id) => _activities.FirstOrDefault(a => a.Id == id);
 

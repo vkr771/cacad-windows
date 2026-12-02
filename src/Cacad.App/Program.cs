@@ -5,6 +5,9 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        if (Environment.GetEnvironmentVariable("CACAD_COVER_TEST") is { Length: > 0 } cov) { CoverMotion.Sheet(cov); FlowBackground.Sheet(cov); return; }
+        if (Environment.GetEnvironmentVariable("CACAD_ICS_TEST") is { Length: > 0 } ics) { Agenda.TestIcs(ics); return; }
+        if (Environment.GetEnvironmentVariable("CACAD_OUTFIT_TEST") is { Length: > 0 } outf) { foreach (var st in CatArt.Styles) CatArt.RenderOutfits(Path.Combine(outf, $"outfits-{st.Id}.png")); return; }
         bool updated = args.Contains("--updated");
         using var mutex = new Mutex(true, "Local\\cacad-single-instance", out var isNew);
         // Just updated: the previous copy is closing. Wait for it instead of handing over to it.

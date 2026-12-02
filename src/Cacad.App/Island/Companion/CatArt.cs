@@ -321,17 +321,15 @@ public static partial class CatArt
     /// music).</summary>
     public static float SingOpen;
 
-    /// <summary>The hat the companion has unlocked and chosen (see <see cref="Pet"/>), or null.</summary>
-    public static string? HatId;
-
     // ---------- drawing ----------
 
     /// <summary>Draw the cat with its top-left at (x, y), each grid cell <paramref name="px"/> DIPs.</summary>
     public static void Draw(SKCanvas c, CatPose pose, float x, float y, float px, float a, double t, float beat, float pop, bool blink, bool earTwitch,
-        string? species = null, string? skin = null, string? style = null)
+        string? species = null, string? skin = null, string? style = null, string? outfit = null)
     {
         if (a <= 0.003f) return;
         Use(species, skin);
+        UseOutfit(outfit);
         _style = Styles.Any(st => st.Id == style) ? style! : "pixel";
         c.Save();
         // Motion: breathing, bobbing to music, a dizzy wobble, a jump, a pop on a mood change.
@@ -361,12 +359,14 @@ public static partial class CatArt
         else if (ball) DrawBall(c, x, y, px, a);
         else
         {
+            PixelOutfitBack(c, x, y, px, a, t);
             DrawWornBehind(c, pose.Worn, x, y, px, a);
             DrawHead(c, x, y, px, a, earTwitch);
+            PixelOutfitMid(c, x, y, px, a);
             if (_sp.Whiskers) Whiskers(c, x, y, px, a);
             DrawFace(c, blink && pose.Face is CatFace.Open or CatFace.Determined or CatFace.Surprised ? CatFace.Closed : pose.Face, x, y, px, a);
             DrawWorn(c, pose.Worn, x, y, px, a, t);
-            if (HatId != null && pose.Worn is not ("hardhat" or "partyhat")) DrawHat(c, HatId, x, y, px, a, t);
+            PixelOutfitFront(c, pose, x, y, px, a, t);
         }
         c.Restore();
 

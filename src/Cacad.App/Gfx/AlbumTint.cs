@@ -36,9 +36,52 @@ public sealed class AlbumArt : IDisposable
         var image = SKImage.FromBitmap(square.Copy());
         var (strong, text) = Tint(square);
         var strip = Squeeze(square);
+        var palette = Colours(square);
         if (!ReferenceEquals(square, bmp)) square.Dispose();
-        return new AlbumArt(image, strip, strong, text);
+        return new AlbumArt(image, strip, strong, text) { Palette = palette };
     }
+
+    /// <summary>Four colours that sum the cover up, strongest first (for the flowing background): the most common
+    /// hues by area, each the average of its own pixels, kept dark enough that white text reads on them.</summary>
+    public SKColor[] Palette { get; private init; } = { new(40, 40, 46), new(30, 30, 36), new(50, 50, 58), new(24, 24, 28) };
+
+    private static SKColor[] Colours(SKBitmap src)
+    {
+        const int n = 32;
+        using var small = new SKBitmap(n, n, SKColorType.Bgra8888, SKAlphaType.Premul);
+        using (var c = new SKCanvas(small))
+            c.DrawBitmap(src, SKRect.Create(0, 0, src.Width, src.Height), SKRect.Create(0, 0, n, n));
+        // Buckets by hue (12) and lightness (3), plus one for the greys.
+        var sums = new (double r, double g, double b, double w)[37];
+        for (int y = 0; y < n; y++)
+            for (int x = 0; x < n; x++)
+            {
+                var px = small.GetPixel(x, y);
+                var (h, s, l) = ToHsl(px.Red, px.Green, px.Blue);
+                int bin = s < 0.15 ? 36 : (int)(h / 30) % 12 * 3 + Math.Clamp((int)(l * 3), 0, 2);
+                double w = 0.3 + s;   // colourful pixels count a little more
+                sums[bin] = (sums[bin].r + px.Red * w, sums[bin].g + px.Green * w, sums[bin].b + px.Blue * w, sums[bin].w + w);
+            }
+        var picked = sums.Where(t => t.w > 0).OrderByDescending(t => t.w)
+            .Select(t => new SKColor((byte)(t.r / t.w), (byte)(t.g / t.w), (byte)(t.b / t.w))).ToList();
+        // Drop near-duplicates, so four colours are four different colours.
+        var distinct = new List<SKColor>();
+        foreach (var col in picked)
+        {
+            if (distinct.Any(d => Math.Abs(d.Red - col.Red) + Math.Abs(d.Green - col.Green) + Math.Abs(d.Blue - col.Blue) < 60)) continue;
+            distinct.Add(col);
+            if (distinct.Count == 4) break;
+        }
+        while (distinct.Count < 4) distinct.Add(distinct.Count > 0 ? Shade(distinct[0], 0.6f + 0.2f * distinct.Count) : new SKColor(36, 36, 42));
+        // Keep them deep: lightness at most ~0.5, saturation lifted a touch so the flow glows rather than greys.
+        return distinct.Select(col =>
+        {
+            var (h, s, l) = ToHsl(col.Red, col.Green, col.Blue);
+            return FromHsl(h, Math.Min(1, s * 1.15), Math.Clamp(l, 0.12, 0.5));
+        }).ToArray();
+    }
+
+    private static SKColor Shade(SKColor c, float k) => new((byte)(c.Red * k), (byte)(c.Green * k), (byte)(c.Blue * k));
 
     private static SKImage Squeeze(SKBitmap src)
     {

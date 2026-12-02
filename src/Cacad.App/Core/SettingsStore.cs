@@ -29,6 +29,8 @@ public sealed class SettingsStore
     public string BarStyle { get; set; } = "";            // "" = the theme's own; wave | pixels | comet | shape | simple | hearts
     public string Visualizer { get; set; } = "pixels";    // pixels | bars
     public bool AlbumBackground { get; set; } = true;
+    public string CoverMotion { get; set; } = "alive";
+    public string MusicBackground { get; set; } = "flow";  // flow (the cover's colours flowing) | album (its streaks) | plain   // still | alive | beat | vinyl: how the album cover moves
     public string PillClockStyle { get; set; } = "editorial"; // the clock face, shared by the pill and the Clock tab: editorial | flip | words | roll | poster
 
     // Geometry (DIPs)
@@ -60,6 +62,11 @@ public sealed class SettingsStore
     public bool Lyrics { get; set; } = true;                  // synced lyrics in the pill (looked up on lrclib.net)
     public bool RealVisualizer { get; set; } = true;    // the pill's visualizer follows the actual sound
     public int FocusMinutes { get; set; } = 25;
+    public bool BatteryPeeks { get; set; } = true;            // on battery, low battery, fully charged
+    public bool CalendarPeeks { get; set; } = true;           // a countdown before events, from the Windows calendar and links
+    public int CalendarLead { get; set; } = 10;               // minutes before an event the countdown starts
+    public List<string> CalendarLinks { get; set; } = new();  // .ics addresses (e.g. Google Calendar's secret iCal address)
+    public bool LocalSend { get; set; } = true;               // send files to phones nearby with LocalSend
 
     // The pixel cat
     public bool Notifications { get; set; } = true;            // mirror Windows notifications on the island
@@ -90,6 +97,7 @@ public sealed class SettingsStore
     public string PetHat { get; set; } = "";
     public string CompanionSpecies { get; set; } = "cat";     // which companion lives on the island
     public string CompanionSkin { get; set; } = "natural";    // its coat
+    public string CompanionOutfit { get; set; } = "none";     // a costume over the coat (cowboy, pirate…)
     public string CompanionStyle { get; set; } = "pixel";     // its art style: pixel, toon, cute, real, sketch
     public string Updates { get; set; } = "auto";            // auto | notify | off (GitHub Releases)
     public bool CompanionTyping { get; set; } = true;          // count key presses (typing reactions, "meow")

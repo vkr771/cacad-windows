@@ -37,10 +37,13 @@
 
 <p align="center"><img src="docs/images/cards.png" alt="The island opened into a card" width="100%"></p>
 
-- **Music.** Whatever is playing (Spotify, YouTube Music in a browser, Apple Music, any app that shows in Windows' media controls): artwork, controls and a progress bar you can scrub.
+- **Music.** Whatever is playing (Spotify, YouTube Music in a browser, Apple Music, any app that shows in Windows' media controls): artwork, controls and a progress bar you can scrub. Your phone can play through the PC over Bluetooth, and shows on the island too.
 - **Live lyrics.** The line being sung shows in the pill, and the Lyrics tab scrolls the whole song the way Apple Music does. Click a line to jump there.
 - **A visualizer that follows the music**, listening to what your PC plays.
 - **Clock faces**, weather, a file shelf, clipboard history with smart actions (codes, colours, emails, addresses), notes and to-dos, widgets and an app launcher.
+- **Calendar:** a countdown in the pill before each event, from the calendars in Windows (Outlook, Google, iCloud…) or an .ics link; tap it to join the Teams, Meet or Zoom call.
+- **Send to phone:** drop files on the island and send them to your phone with [LocalSend](https://localsend.org), like AirDrop, straight over your Wi-Fi.
+- **Timers and a stopwatch** live in the pill: tap to pause, right-click to add time. Battery notes when you unplug, run low or finish charging.
 - **Notifications** from your apps mirrored on the island, with a history tab, per-app mute and a private mode.
 - **Quick controls:** brightness, volume, Wi-Fi, Bluetooth, focus sessions, do not disturb, mic and power mode.
 - **Peeks** for volume and brightness (replacing the Windows pop-ups), devices connecting, USB drives, screenshots, Caps Lock, lock and network changes, calls and downloads.
@@ -55,13 +58,13 @@ A little friend lives on the island and reacts to what you're doing: it puts on 
 
 - **13 companions:** seven animals and six anime girls, all original designs.
 - **5 art styles:** pixel, anime, toon, cute and sketch. Every companion has every style, and every reaction.
-- **10 coats**, and **hats** that unlock as it levels up. Feed it by finishing focus sessions, timers and to-dos.
+- **10 coats** and **22 outfits** (cowboy, pirate, astronaut, ninja, viking, superhero, bumblebee, pumpkin…) that unlock as it levels up. Feed it by finishing focus sessions, timers and to-dos.
 
 ## Surfaces and clock faces
 
 <p align="center"><img src="docs/images/surfaces.png" alt="Surfaces" width="100%"></p>
 
-Black, Graphite, three kinds of glass (Frosted, Liquid and Prism) that refract what's behind the island, a Custom surface from your own image or colours, and drawn surfaces: Aurora, Nebula, Ocean, Sunset, Ember, Obsidian, Rosé, Lavender, Sakura and Manga.
+Black, Graphite, three kinds of glass (Frosted, Liquid and Prism) that refract what's behind the island, a Custom surface from your own image or colours, and drawn surfaces: Aurora, Nebula, Ocean, Sunset, Ember, Obsidian, Rosé, Lavender, Sakura and Manga. **Album** paints the island from the cover of the song playing.
 
 <p align="center"><img src="docs/images/clocks.png" alt="Clock faces" width="100%"></p>
 
@@ -82,13 +85,15 @@ Installing replaces the exe where it is, so keep cacad in a folder you can write
 
 ## Privacy
 
-Your settings, clipboard history, notes and shelf stay on your PC (`%AppData%\cacad`). cacad only goes online for:
+Your settings, clipboard history, notes and shelf stay on your PC (`%AppData%\cacad`), and so does your Windows calendar, which cacad reads on the PC. cacad only goes online for:
 
 | Feature | Service | What's sent |
 |---|---|---|
 | Lyrics | [lrclib.net](https://lrclib.net) | The playing song's title, artist, album and length |
 | Weather | [open-meteo.com](https://open-meteo.com) | Your approximate location (Windows location, or the city you type) |
 | Updates | [github.com](https://github.com) | A request for the latest release |
+| Calendar links (only if you add one) | The address you paste | A request for that calendar |
+| Send to phone | Your phone, on your own network (LocalSend) | The files you send, and this PC's LocalSend name |
 
 Each can be turned off in Settings. Notification mirroring reads your notifications through Windows' notification access, on your PC only; nothing about them leaves it.
 

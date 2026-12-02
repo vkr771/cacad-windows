@@ -8,10 +8,13 @@ namespace Cacad;
 /// and it reacts the way the real bar does under the pointer.</summary>
 internal sealed class PreviewPicker : Control
 {
-    public enum Kind { ProgressBar, Visualizer, Companion, Skin, Clock, Style }
+    public enum Kind { ProgressBar, Visualizer, Companion, Skin, Clock, Style, Outfit }
 
     /// <summary>For companion, skin and style cards: the chosen companion, coat and art style (each card swaps in its own).</summary>
-    public Func<(string Species, string Skin, string Style)>? CompanionNow { get; set; }
+    public Func<(string Species, string Skin, string Style, string Outfit)>? CompanionNow { get; set; }
+
+    /// <summary>For cards that unlock (outfits): the level a card needs, or 0 when it can be chosen now.</summary>
+    public Func<string, int>? LockedUntil { get; set; }
 
     private readonly Kind _kind;
     private readonly (string value, string label, string? sub)[] _items;
@@ -99,7 +102,8 @@ internal sealed class PreviewPicker : Control
     private void DrawCard(SKCanvas c, int i, RectangleF rf, float t, float dt)
     {
         var (value, label, sub) = _items[i];
-        bool on = value == Value, over = i == _hover;
+        int lockLv = LockedUntil?.Invoke(value) ?? 0;
+        bool on = value == Value && lockLv == 0, over = i == _hover && lockLv == 0;
         float s = S;
         c.Save();
         c.Translate(rf.X, rf.Y);
@@ -123,10 +127,21 @@ internal sealed class PreviewPicker : Control
         else if (_kind == Kind.Visualizer) DrawVisualizerPreview(c, style, stage, t);
         else if (_kind == Kind.Clock) DrawClockPreview(c, i, value, stage, t);
         else DrawCompanionPreview(c, i, value, stage, t, over);
+        if (lockLv > 0)
+        {
+            // Locked: the outfit shows through a dark veil, with a lock and the level it opens at.
+            using (var veil = new SKPaint { Color = new SKColor(8, 8, 10, 175) }) c.DrawRect(stage, veil);
+            var badge = SKRect.Create(stage.MidX - 26, stage.MidY - 11, 52, 22);
+            G.Fill(c, badge, 11, new SKColor(30, 30, 36, 235));
+            G.Stroke(c, badge, 11, G.Paper(0.14f), 1);
+            Icons.Draw(c, "lock", badge.Left + 13, badge.MidY, 11, G.Paper(0.8f), 2f);
+            using var lf = Fonts.Med(10.5f);
+            G.Text(c, $"Lv {lockLv}", badge.Left + 22, badge.MidY + 4, lf, G.Paper(0.85f));
+        }
         c.Restore();
 
         using (var name = Fonts.Med(12))
-            G.Text(c, label, 12, h - 14, name, G.Paper(on ? 1 : 0.8f));
+            G.Text(c, label, 12, h - 14, name, G.Paper(on ? 1 : lockLv > 0 ? 0.4f : 0.8f));
         if (sub != null)
             using (var small = Fonts.Sub(10.5f))
             {
@@ -197,17 +212,19 @@ internal sealed class PreviewPicker : Control
     /// you hover it. For companion cards the other half (the coat) comes from <c>_themeDefault</c>, and vice versa.</summary>
     private void DrawCompanionPreview(SKCanvas c, int i, string value, SKRect stage, float t, bool over)
     {
-        var now = CompanionNow?.Invoke() ?? ("cat", "natural", "pixel");
+        var now = CompanionNow?.Invoke() ?? ("cat", "natural", "pixel", "none");
         string species = _kind == Kind.Companion ? value : now.Species;
         string skin = _kind == Kind.Skin ? value : now.Skin;
         string style = _kind == Kind.Style ? value : now.Style;
+        string outfit = _kind == Kind.Outfit ? value : now.Outfit;
 
 
-        const float px = 3.4f;
+        // Outfit cards: a little smaller and lower, so a tall hat fits on the card.
+        float px = _kind == Kind.Outfit ? 2.9f : 3.4f;
         bool blink = (t + i * 0.9f) % 3.7f < 0.14f;
         var pose = over ? new CatPose(CatFace.Happy, Motion: "jump") : new CatPose(CatFace.Open);
-        float x = stage.MidX - 8 * px, y = stage.MidY - 5.5f * px + 1;
-        CatArt.Draw(c, pose, x, y, px, 1, t + i, 0.5f, 0, blink, false, species, skin, style);
+        float x = stage.MidX - 8 * px, y = stage.MidY - 5.5f * px + 1 + (_kind == Kind.Outfit ? 2.2f * px : 0);
+        CatArt.Draw(c, pose, x, y, px, 1, t + i, 0.5f, 0, blink, false, species, skin, style, outfit);
     }
 
     private readonly Dictionary<int, ClockFaces> _clocks = new();
@@ -233,6 +250,7 @@ internal sealed class PreviewPicker : Control
         _mouse = e.Location;
         int h = _rects.FindIndex(r => r.Contains(e.Location));
         if (h != _hover) { _hover = h; Invalidate(); }
+        Cursor = h >= 0 && (LockedUntil?.Invoke(_items[h].value) ?? 0) > 0 ? Cursors.Default : Cursors.Hand;
     }
 
     protected override void OnMouseLeave(EventArgs e)
@@ -244,7 +262,7 @@ internal sealed class PreviewPicker : Control
     protected override void OnMouseClick(MouseEventArgs e)
     {
         int i = _rects.FindIndex(r => r.Contains(e.Location));
-        if (i < 0 || _items[i].value == Value) return;
+        if (i < 0 || _items[i].value == Value || (LockedUntil?.Invoke(_items[i].value) ?? 0) > 0) return;
         Value = _items[i].value;
         Invalidate();
         Changed?.Invoke(Value);

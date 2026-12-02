@@ -1,4 +1,4 @@
-using SkiaSharp;
+﻿using SkiaSharp;
 
 namespace Cacad;
 
@@ -14,6 +14,8 @@ public sealed class MusicPanel : IslandPanel
     public override bool Animating => Host.Media.IsPlaying || _swapAt > _t - 0.6 || _barState.Busy || Settling;
 
     private MediaService M => Host.Media;
+    private readonly CoverMotion _cover = new();
+    private readonly FlowBackground _flow = new();
     private float _playK = 1, _morph, _bgK = 1;
     private double _t, _swapAt = -9, _marquee;
     private int _seenTrack = -1;
@@ -69,8 +71,11 @@ public sealed class MusicPanel : IslandPanel
         {
             // The cover squeezed to six columns and stretched across the card paints its streaks; it drifts slowly.
             float col = (f.W + 40) / 5.4f, drift = MathF.Sin((float)f.T / 2.6f) * 0.8f, left = -20 - (0.2f + drift * 0.3f) * col;
-            using (var p = new SKPaint { IsAntialias = true, Color = SKColors.White.WithAlpha(G.A(amb)) })
-                c.DrawImage(art.Strip, SKRect.Create(left, -20, 6 * col, h + 40), new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None), p);
+            if (Host.Settings.MusicBackground == "flow")
+                _flow.Draw(c, SKRect.Create(-12, -6, f.W + 24, h + 12), art.Palette, amb, f.T, _playK);
+            else
+                using (var p = new SKPaint { IsAntialias = true, Color = SKColors.White.WithAlpha(G.A(amb)) })
+                    c.DrawImage(art.Strip, SKRect.Create(left, -20, 6 * col, h + 40), new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None), p);
 
             using (var across = SKShader.CreateLinearGradient(new SKPoint(0, 0), new SKPoint(f.W, 0),
                        new[] { G.Black(0.69f * amb), G.Black(0.38f * amb), G.Black(0.52f * amb) }, new[] { 0f, 0.45f, 1f }, SKShaderTileMode.Clamp))
@@ -107,21 +112,21 @@ public sealed class MusicPanel : IslandPanel
         c.Scale(scale * Math.Max(0.001f, MathF.Cos(flip * MathF.PI / 180f)), scale);
         c.Translate(-cxA, -cyA);
         var cover = SKRect.Create(22, 32, 74, 74);
-        if (M.Art != null) G.ImageCover(c, M.Art.Image, cover, a, 14);
+        if (M.Art != null) _cover.Draw(c, M.Art.Image, cover, 14, a, Host.Settings.CoverMotion, f.T, _playK, IslandWindow.Instance?.Loopback.Level(0) ?? 0);
         else
         {
             G.Fill(c, cover, 14, G.White(0.1f * a));
             Icons.Draw(c, "music", cover.MidX, cover.MidY, 28, G.Paper(0.5f * a));
         }
         float dim = 0.45f * (1 - _playK);
-        if (dim > 0) G.Fill(c, cover, 14, G.Black(dim * a));
+        if (dim > 0) G.Fill(c, cover, Host.Settings.CoverMotion == "vinyl" ? 37 : 14, G.Black(dim * a));
         c.Restore();
 
         // The source badge, ringed in the surface colour.
         float bs = 1 - 0.15f * (1 - _playK), bw = 24 * bs, bx = 96 + 7 * bs - bw, by = 106 + 7 * bs - bw;
         G.Fill(c, SKRect.Create(bx - 2.5f, by - 2.5f, bw + 5, bw + 5), 8 * bs + 2.5f, f.Theme.Fill.WithAlpha(G.A(a)));
         G.Fill(c, SKRect.Create(bx, by, bw, bw), 8 * bs, strong.WithAlpha(G.A(a)));
-        Icons.Draw(c, "music", bx + bw / 2, by + bw / 2, 14 * bs, G.Ink.WithAlpha(G.A(a)));
+        Icons.Draw(c, M.FromPhone ? "smartphone" : "music", bx + bw / 2, by + bw / 2, 14 * bs, G.Ink.WithAlpha(G.A(a)));
 
         // Title (gliding when long) and artist, lifting out and rising in on a song change.
         var (shift, fade) = SwapShift();
@@ -158,6 +163,13 @@ public sealed class MusicPanel : IslandPanel
         {
             G.Text(c, G.FormatTime(pos), 22, 139, mono, G.Paper(0.627f * a));
             G.Text(c, M.Duration > 0 ? "-" + G.FormatTime(M.Duration - pos) : "--:--", W - 22, 139, mono, G.Paper(0.627f * a), SKTextAlign.Right);
+        }
+        if (DateTime.Now < _noSeekUntil)
+        {
+            // The player doesn't let other apps move it in the song (BitChord): say so where the eye already is.
+            using var note = Fonts.Sub(11);
+            G.Text(c, G.Ellipsize($"{AppName(M.AppId)} doesn't allow jumping in the song", note, W - 112 - 22), 112, 106, note, G.Paper(0.8f * a));
+            Host.Invalidate();
         }
 
         // Volume, centred under the bar.
@@ -295,12 +307,24 @@ public sealed class MusicPanel : IslandPanel
         ProgressBars.Draw(f.C, _barState, BarStyle, left, width, cy, strong, prog, f.A, hover, hx, (float)f.T, _playK, M.IsPlaying, f.Dt, M.Title + M.Artist);
     }
 
+    private DateTime _noSeekUntil;
+
+    /// <summary>"BitChord" from "BitChord.exe", "Spotify" from "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify".</summary>
+    private static string AppName(string id)
+    {
+        string n = id.Contains('!') ? id[(id.LastIndexOf('!') + 1)..] : id;
+        if (n.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) n = n[..^4];
+        return n.Length > 0 ? n : "This app";
+    }
+
     // ---------- input ----------
 
     public override bool Down(SKPoint p, MouseButtons b)
     {
         if (b != MouseButtons.Left || !M.HasSession) return false;
-        if (_bar.Contains(p) && M.CanSeek && M.Duration > 0) { _pressed = "bar"; Drag(p); return true; }
+        if (_bar.Contains(p) && M.CanSeek && M.Reported) { _pressed = "bar"; Drag(p); return true; }
+        // Some players (BitChord) don't let other apps move them in the song: say so instead of doing nothing.
+        if (_bar.Contains(p)) { _noSeekUntil = DateTime.Now.AddSeconds(2.5); Host.Invalidate(); return true; }
         if (_volRect.Contains(p)) { _pressed = "vol"; Drag(p); return true; }
         if (_play.Contains(p)) _pressed = "play";
         return false;

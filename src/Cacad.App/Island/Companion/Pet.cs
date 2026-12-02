@@ -4,26 +4,20 @@ namespace Cacad;
 
 /// <summary>A little game layer on the companion. Finishing focus sessions, timers and to-dos feeds it (XP and
 /// happiness), and petting it (resting the pointer on it in the card) cheers it up. XP raises its level, and each
-/// level unlocks a hat. Happiness slowly drops when it is not fed; a hungry companion looks it now and then.</summary>
+/// level up to 9 unlocks outfits (<see cref="CatArt.Outfits"/>). Happiness slowly drops when it is not fed; a hungry companion looks it now and then.</summary>
 public sealed class Pet
 {
-    public sealed record Hat(string Id, string Name, int Level);
-
-    public static readonly Hat[] Hats =
-    {
-        new("", "None", 1),
-        new("flower", "Flower", 2),
-        new("beanie", "Beanie", 3),
-        new("bow", "Big bow", 4),
-        new("crown", "Crown", 5),
-        new("halo", "Halo", 7),
-        new("wizard", "Wizard hat", 9),
-    };
-
     private readonly IslandWindow _w;
     private SettingsStore S => _w.Settings;
 
-    public Pet(IslandWindow w) => _w = w;
+    public Pet(IslandWindow w)
+    {
+        _w = w;
+        // Hats became outfits: keep wearing the hat chosen before.
+        if (S.PetHat.Length > 0 && S.CompanionOutfit is "" or "none" && CatArt.Outfits.Any(o => o.Id == S.PetHat))
+            S.CompanionOutfit = S.PetHat;
+        S.PetHat = "";
+    }
 
     public int Xp => S.PetXp;
     public static int LevelFor(int xp) { int l = 1; while (xp >= Need(l + 1)) l++; return l; }
@@ -61,14 +55,16 @@ public sealed class Pet
         int after = Level;
         if (after > before)
         {
-            var unlocked = Hats.FirstOrDefault(h => h.Level == after && h.Id.Length > 0);
+            var unlocked = CatArt.Outfits.Where(o => o.Level > before && o.Level <= after).Select(o => o.Name).ToArray();
             string name = CatArt.Species.FirstOrDefault(s => s.Id == S.CompanionSpecies)?.Name ?? "Your companion";
-            _w.Toast("heart", unlocked != null ? $"{name} reached level {after}! Unlocked: {unlocked.Name}" : $"{name} reached level {after}!",
+            _w.Toast("heart", unlocked.Length > 0 ? $"{name} reached level {after}! New outfits: {string.Join(", ", unlocked)}" : $"{name} reached level {after}!",
                 new SKColor(255, 120, 170), null, 5000);
             _w.Companion?.Pulse("flex");
         }
     }
 
-    /// <summary>The hat worn (only if unlocked).</summary>
-    public string? HatId => Hats.FirstOrDefault(h => h.Id == S.PetHat && h.Id.Length > 0 && h.Level <= Level)?.Id;
+    public static bool Unlocked(string outfit, int level) => CatArt.Outfits.FirstOrDefault(o => o.Id == outfit) is { } o && o.Level <= level;
+
+    /// <summary>The outfit worn: the chosen one, if it is unlocked.</summary>
+    public string OutfitId => Unlocked(S.CompanionOutfit, Level) ? S.CompanionOutfit : "none";
 }

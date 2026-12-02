@@ -1,15 +1,48 @@
+﻿using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
+
 namespace Cacad;
 
-/// <summary>The settings window: dark, one scrolling page of sections. Every change applies live.</summary>
+/// <summary>The settings window. A frameless dark window that rises into view; a sidebar of sections (with search)
+/// on the left; on the right each section is a page of grouped cards, and switching pages crossfades. Every change
+/// applies live.</summary>
 public sealed class SettingsForm : Form
 {
     public static SettingsForm? Instance { get; private set; }
 
     private readonly SettingsStore _s;
     private readonly IslandWindow _island;
-    private readonly Panel _scroll;
-    private const int ContentW = 520;
-    private int _y = 20;
+
+    // Layout, in 96-dpi units (scaled with Dpi.S).
+    private const int WinW = 900, WinH = 640, SideW = 220, Pad = 36;
+    private int ContentW => Dpi.S(WinW - SideW);
+    private int GroupW => ContentW - Dpi.S(Pad * 2);
+
+    private sealed class Page
+    {
+        public required string Id, Title, Icon, About;
+        public required ScrollPage View;
+        public readonly List<Group> Groups = new();
+        public int Top;   // where the first group starts (under the title)
+    }
+
+    private sealed class Group
+    {
+        public required Label Header;
+        public required GroupCard Card;
+    }
+
+    private readonly List<Page> _pages = new();
+    private readonly List<(string title, string about, Page page, RowPanel row)> _index = new();
+    private Page _page = null!;
+    private Group? _group;
+    private Page? _shown;
+
+    private readonly Panel _side, _host;
+    private readonly NavList _nav;
+    private readonly TextBox _search;
+    private readonly ScrollPage _results;
+    private readonly PageFade _fade = new();
 
     public SettingsForm(SettingsStore settings, IslandWindow island)
     {
@@ -21,22 +54,205 @@ public sealed class SettingsForm : Form
         BackColor = Ui.Bg;
         ForeColor = Ui.Text;
         Font = Ui.Font(9.5f);
-        FormBorderStyle = FormBorderStyle.FixedSingle;
-        MaximizeBox = false;
+        FormBorderStyle = FormBorderStyle.None;
+        AutoScaleMode = AutoScaleMode.None;
         ShowInTaskbar = true;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(ContentW + 56, 640);
-        AutoScaleMode = AutoScaleMode.Dpi;
+        ClientSize = new Size(Dpi.S(WinW), Dpi.S(WinH));
+        KeyPreview = true;
+        KeyDown += (_, e) => { if (e.KeyCode == System.Windows.Forms.Keys.Escape) Close(); };
+        try { Icon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath ?? Application.ExecutablePath); } catch { }
 
-        _scroll = new SteadyScroll { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Ui.Bg };
-        Controls.Add(_scroll);
+        // ----- sidebar -----
+        _side = new Panel { Bounds = new Rectangle(0, 0, Dpi.S(SideW), ClientSize.Height), BackColor = Ui.Side };
+        _side.Paint += (_, e) =>
+        {
+            using var pen = new Pen(Color.FromArgb(30, 255, 255, 255));
+            e.Graphics.DrawLine(pen, _side.Width - 1, 0, _side.Width - 1, _side.Height);
+        };
+        Drag(_side);
+        var logo = new Label { Text = "cacad", Font = Ui.Font(17f, FontStyle.Bold), ForeColor = Ui.Text, AutoSize = true, BackColor = Color.Transparent, Location = new Point(Dpi.S(22), Dpi.S(24)) };
+        var ver = new Label { Text = $"Windows Notch · {Updater.CurrentText}", Font = Ui.Font(8.5f), ForeColor = Ui.Dim, AutoSize = true, BackColor = Color.Transparent, Location = new Point(Dpi.S(24), Dpi.S(56)) };
+        Drag(logo); Drag(ver);
+        var searchBox = new SearchBox();
+        searchBox.Bounds = new Rectangle(Dpi.S(16), Dpi.S(90), Dpi.S(SideW - 32), Dpi.S(34));
+        _search = searchBox.Box;
+        _nav = new NavList(new[]
+        {
+            ("look", "Look", "palette"), ("music", "Music", "music"), ("island", "Island", "sliders-horizontal"), ("live", "Live", "zap"),
+            ("companion", "Companion", "heart"), ("performance", "Performance", "gauge"), ("about", "About", "globe"),
+        });
+        _nav.Bounds = new Rectangle(Dpi.S(8), Dpi.S(140), Dpi.S(SideW - 16), _nav.Height);
+        _nav.Picked += i => { ClearSearch(); Show(_pages[i]); };
+        var foot = new Label { Text = "Changes apply right away.", Font = Ui.Font(8.25f), ForeColor = Color.FromArgb(105, 105, 112), AutoSize = true, BackColor = Color.Transparent };
+        foot.Location = new Point(Dpi.S(24), ClientSize.Height - Dpi.S(36));
+        _side.Controls.AddRange(new Control[] { logo, ver, searchBox, _nav, foot });
+
+        // ----- pages -----
+        _host = new Panel { Bounds = new Rectangle(Dpi.S(SideW), 0, ContentW, ClientSize.Height), BackColor = Ui.Bg };
+        _results = new ScrollPage { Dock = DockStyle.Fill, Visible = false };
+        _host.Controls.Add(_results);
+        _fade.Dock = DockStyle.Fill;
+        _host.Controls.Add(_fade);
+        var close = new WinButton(true);
+        var min = new WinButton(false);
+        close.Location = new Point(ContentW - close.Width - Dpi.S(8), Dpi.S(8));
+        min.Location = new Point(close.Left - min.Width, Dpi.S(8));
+        close.Click += (_, _) => Close();
+        min.Click += (_, _) => WindowState = FormWindowState.Minimized;
+        _host.Controls.Add(close);
+        _host.Controls.Add(min);
+
+        Controls.Add(_host);
+        Controls.Add(_side);
+
         Build();
+        foreach (var p in _pages) { p.View.Dock = DockStyle.Fill; p.View.Visible = false; _host.Controls.Add(p.View); Layout(p); }
+        close.BringToFront();
+        min.BringToFront();
+        _search.TextChanged += (_, _) => Search(_search.Text);
+        Show(_pages[0], animate: false);
+    }
+
+    // ---------- the window ----------
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            var cp = base.CreateParams;
+            cp.ClassStyle |= 0x20000;      // CS_DROPSHADOW
+            cp.ExStyle |= 0x02000000;      // WS_EX_COMPOSITED: the whole window paints in one go (no flicker while things move)
+            return cp;
+        }
     }
 
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
         Ui.DarkTitleBar(Handle);
+        int r = Dpi.S(16);
+        Region = Region.FromHrgn(Native.CreateRoundRectRgn(0, 0, Width + 1, Height + 1, r, r));
+    }
+
+    [DllImport("user32.dll")] private static extern bool ReleaseCapture();
+    [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+
+    /// <summary>Dragging this moves the window (it has no title bar).</summary>
+    private void Drag(Control c) => c.MouseDown += (_, e) =>
+    {
+        if (e.Button != MouseButtons.Left) return;
+        ReleaseCapture();
+        SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero);   // WM_NCLBUTTONDOWN on the caption
+    };
+
+    private Point _home;
+    private bool _closing;
+    private RowPanel? _versionRow;
+    private bool _updaterHooked;
+
+    /// <summary>The updater starts after this window is built: pick up its status (and follow it) once it exists.</summary>
+    private void FollowUpdater()
+    {
+        if (Updater.Instance is not { } up || _versionRow == null) return;
+        _versionRow.About = up.Status;
+        if (_updaterHooked) return;
+        _updaterHooked = true;
+        up.Changed += () => { if (_versionRow.IsHandleCreated) _versionRow.BeginInvoke(() => _versionRow.About = up.Status); };
+    }
+
+    /// <summary>Open (or bring forward): it fades in while rising a little into place.</summary>
+    public void ShowAndFocus()
+    {
+        if (Visible && !_closing)
+        {
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            BringToFront();
+            Activate();
+            return;
+        }
+        _closing = false;
+        FollowUpdater();
+        if (_home == Point.Empty)
+        {
+            var area = Screen.FromPoint(Cursor.Position).WorkingArea;
+            _home = new Point(area.Left + (area.Width - Width) / 2, area.Top + (area.Height - Height) / 2);
+        }
+        Opacity = 0;
+        Location = new Point(_home.X, _home.Y + Dpi.S(22));
+        if (!Visible) Show();
+        Activate();
+        ActiveControl = _nav;   // not the search box, so its hint shows
+        var start = DateTime.UtcNow;
+        UiAnim.Run(() =>
+        {
+            if (_closing) return false;
+            float k = (float)Math.Min(1, (DateTime.UtcNow - start).TotalSeconds / 0.32);
+            float e = UiAnim.OutCubic(k);
+            Opacity = Math.Min(1, k * 1.8);
+            Top = _home.Y + (int)Math.Round(Dpi.S(22) * (1 - e));
+            return k < 1;
+        });
+    }
+
+    protected override void OnMove(EventArgs e)
+    {
+        base.OnMove(e);
+        // Remember where the user put it (not while it animates).
+        if (Visible && !_closing && Opacity >= 0.999) _home = Location;
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (e.CloseReason == CloseReason.UserClosing)
+        {
+            _s.Save();
+            e.Cancel = true;
+            if (_closing) return;
+            // Fade out while sinking a little, then hide.
+            _closing = true;
+            var start = DateTime.UtcNow;
+            int from = Top;
+            UiAnim.Run(() =>
+            {
+                float k = (float)Math.Min(1, (DateTime.UtcNow - start).TotalSeconds / 0.16);
+                Opacity = 1 - k;
+                Top = from + (int)(Dpi.S(10) * k);
+                if (k < 1) return true;
+                Hide();
+                Top = from;
+                _closing = false;
+                return false;
+            });
+            return;
+        }
+        base.OnFormClosing(e);
+    }
+
+    /// <summary>Dev hook (CACAD_SETTINGS_SHOTS=folder): open, and save a picture of every page into the folder.</summary>
+    public void DevShots(string dir)
+    {
+        ShowAndFocus();
+        var t = new System.Windows.Forms.Timer { Interval = 900 };
+        int i = -1;
+        t.Tick += (_, _) =>
+        {
+            if (i >= 0)
+            {
+                using var b = new Bitmap(Width, Height);
+                DrawToBitmap(b, new Rectangle(0, 0, Width, Height));
+                b.Save(Path.Combine(dir, $"settings-{i}-{_pages[i].Id}.png"));
+                // The whole page, past the fold.
+                var inner = _pages[i].View.Inner;
+                using var full = new Bitmap(inner.Width, inner.Height);
+                inner.DrawToBitmap(full, new Rectangle(0, 0, inner.Width, inner.Height));
+                full.Save(Path.Combine(dir, $"settings-{i}-{_pages[i].Id}-full.png"));
+            }
+            i++;
+            if (i >= _pages.Count) { t.Dispose(); return; }
+            Show(_pages[i], animate: false);
+        };
+        t.Start();
     }
 
     private void Changed()
@@ -45,80 +261,104 @@ public sealed class SettingsForm : Form
         _s.Save();
     }
 
-    // ---------- layout helpers ----------
+    // ---------- pages and their layout ----------
 
-    private void Header(string text)
+    private void Show(Page p, bool animate = true)
     {
-        _y += 8;
-        Add(new Label { Text = text.ToUpperInvariant(), ForeColor = Ui.Dim, Font = Ui.Font(8.5f, FontStyle.Bold), AutoSize = true }, 28, _y);
-        _y += 26;
-    }
-
-    private void Add(Control c, int x, int y)
-    {
-        c.Location = new Point(x, y);
-        _scroll.Controls.Add(c);
-    }
-
-    /// <summary>A row: title and description on the left, the control on the right (or below when wide).</summary>
-    private void Row(string title, string desc, Control control, bool below = false)
-    {
-        var card = new Panel { BackColor = Ui.Card, Width = ContentW, Location = new Point(28, _y) };
-        int textW = below ? ContentW - 36 : ContentW - control.Width - 52;
-        var t = new Label { Text = title, Font = Ui.Font(9.75f, FontStyle.Bold), ForeColor = Ui.Text, AutoSize = false, Width = textW, Height = 20, Location = new Point(18, 14), BackColor = Ui.Card };
-        var d = new Label { Text = desc, Font = Ui.Font(8.75f), ForeColor = Ui.Dim, AutoSize = false, Width = textW, Location = new Point(18, 36), BackColor = Ui.Card };
-        d.Height = string.IsNullOrEmpty(desc) ? 0 : TextRenderer.MeasureText(desc, d.Font, new Size(textW, 999), TextFormatFlags.WordBreak).Height;
-        card.Controls.Add(t);
-        card.Controls.Add(d);
-        int textBottom = 36 + d.Height;
-        if (below)
+        if (_shown == p && p.View.Visible) return;
+        int i = _pages.IndexOf(p);
+        if (i >= 0 && _nav.Selected != i) _nav.Selected = i;
+        var old = _results.Visible ? _results : _shown?.View;
+        if (!animate || old == null || !IsHandleCreated || !Visible)
         {
-            control.Width = ContentW - 36;
-            control.Location = new Point(18, textBottom + 10);
-            card.Controls.Add(control);
-            card.Height = control.Bottom + 16;
-            control.SizeChanged += (_, _) => card.Height = control.Bottom + 16;
+            foreach (var x in _pages) x.View.Visible = x == p;
+            _results.Visible = false;
+            _shown = p;
+            return;
         }
-        else
+        var from = Snap(old);
+        p.View.ScrollTo(0, animate: false);
+        p.View.Visible = true;
+        p.View.BringToFront();
+        var to = Snap(p.View);
+        foreach (var x in _pages) if (x != p) x.View.Visible = false;
+        _results.Visible = false;
+        _shown = p;
+        _fade.Play(from, to);
+        foreach (Control c in _host.Controls) if (c is WinButton) c.BringToFront();
+    }
+
+    private static Bitmap Snap(Control c)
+    {
+        var b = new Bitmap(Math.Max(1, c.Width), Math.Max(1, c.Height));
+        c.DrawToBitmap(b, new Rectangle(0, 0, b.Width, b.Height));
+        return b;
+    }
+
+    /// <summary>Stack the page's groups (each group stacks its rows).</summary>
+    private void Layout(Page p)
+    {
+        int y = p.Top;
+        foreach (var g in p.Groups)
         {
-            card.Height = Math.Max(textBottom + 14, control.Height + 28);
-            control.Location = new Point(ContentW - control.Width - 18, (card.Height - control.Height) / 2);
-            card.Controls.Add(control);
+            g.Header.Location = new Point(Dpi.S(Pad + 4), y);
+            y += Dpi.S(24);
+            g.Card.Location = new Point(Dpi.S(Pad), y);
+            g.Card.Restack();
+            y = g.Card.Bottom + Dpi.S(26);
         }
-        control.BackColor = Ui.Card;
-        card.Paint += (_, e) =>
-        {
-            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            using var pen = new Pen(Ui.Line);
-            using var path = Ui.Round(new RectangleF(0.5f, 0.5f, card.Width - 1, card.Height - 1), 12);
-            e.Graphics.DrawPath(pen, path);
-        };
-        card.Region = null;
-        _scroll.Controls.Add(card);
-        _y = card.Bottom + 8;
-        int last = card.Height;
-        card.SizeChanged += (_, _) => { Shift(card, last); last = card.Height; };
+        p.View.Inner.Height = y + Dpi.S(30);
     }
 
-    /// <summary>A card grew (its segmented control wrapped): move everything below it down.</summary>
-    private void Shift(Control card, int oldHeight)
+    private void NewPage(string id, string title, string icon, string about)
     {
-        int delta = card.Height - oldHeight;
-        if (delta == 0) return;
-        foreach (Control c in _scroll.Controls)
-            if (c != card && c.Top > card.Top) c.Top += delta;
+        var view = new ScrollPage();
+        view.Size = new Size(ContentW, ClientSize.Height);
+        _page = new Page { Id = id, Title = title, Icon = icon, About = about, View = view };
+        _pages.Add(_page);
+        _group = null;
+        var t = new Label { Text = title, Font = Ui.Font(21f, FontStyle.Bold), ForeColor = Ui.Text, AutoSize = true, BackColor = Color.Transparent, Location = new Point(Dpi.S(Pad), Dpi.S(30)) };
+        var a = new Label { Text = about, Font = Ui.Font(9.5f), ForeColor = Ui.Dim, AutoSize = false, BackColor = Color.Transparent, Location = new Point(Dpi.S(Pad + 1), Dpi.S(70)), Width = GroupW };
+        a.Height = TextRenderer.MeasureText(about, a.Font, new Size(GroupW, 999), TextFormatFlags.WordBreak).Height;
+        Drag(t); Drag(a); Drag(view.Inner);
+        view.Inner.Controls.Add(t);
+        view.Inner.Controls.Add(a);
+        _page.Top = a.Bottom + Dpi.S(26);
     }
 
-    private Segmented Seg(IEnumerable<(string, string)> items, string value, Action<string> set)
+    private void NewGroup(string name)
     {
-        var s = new Segmented(items, value) { Width = 230, Height = 28 };
+        var header = new Label { Text = name.ToUpperInvariant(), Font = Ui.Font(8f, FontStyle.Bold), ForeColor = Color.FromArgb(128, 128, 138), AutoSize = true, BackColor = Color.Transparent };
+        var card = new GroupCard { Width = GroupW };
+        var page = _page;
+        card.Grew += () => Layout(page);
+        _page.View.Inner.Controls.Add(header);
+        _page.View.Inner.Controls.Add(card);
+        _group = new Group { Header = header, Card = card };
+        _page.Groups.Add(_group);
+    }
+
+    /// <summary>A setting: name and a line about it on the left, its control on the right (or underneath when wide).</summary>
+    private RowPanel Row(string title, string about, Control control, bool below = false)
+    {
+        var row = new RowPanel(title, about, control, below, GroupW);
+        _group!.Card.Add(row);
+        _index.Add((title, about, _page, row));
+        return row;
+    }
+
+    // ---------- control helpers ----------
+
+    private Segmented Seg(IEnumerable<(string, string)> items, string value, Action<string> set, int width = 300)
+    {
+        var s = new Segmented(items, value) { Width = Dpi.S(width), Height = Dpi.S(30) };
         s.Changed += v => { set(v); Changed(); };
         return s;
     }
 
     private PreviewPicker Picker(PreviewPicker.Kind kind, IEnumerable<(string, string, string?)> items, string value, Func<string> themeDefault, Action<string> set)
     {
-        var p = new PreviewPicker(kind, items, value, themeDefault) { Width = 230, Height = 100 };
+        var p = new PreviewPicker(kind, items, value, themeDefault) { Width = Dpi.S(230), Height = Dpi.S(100) };
         p.Changed += v => { set(v); Changed(); };
         return p;
     }
@@ -132,34 +372,90 @@ public sealed class SettingsForm : Form
 
     private ValueSlider Slider(int min, int max, int step, int value, Func<int, string> fmt, Action<int> set)
     {
-        var s = new ValueSlider(min, max, step, value, fmt) { Width = 230 };
+        var s = new ValueSlider(min, max, step, value, fmt);
         s.Changed += v => { set(v); Changed(); };
         return s;
+    }
+
+    private static PillButton Button(string text, int width = 120, string? icon = null) => new(text, width) { IconName = icon };
+
+    private static Label Keys(string keys) => new()
+    {
+        Text = keys, AutoSize = false, Size = new Size(Dpi.S(130), Dpi.S(28)), TextAlign = ContentAlignment.MiddleCenter,
+        ForeColor = Ui.Text, BackColor = Ui.Knob, Font = Ui.Font(9f),
+    };
+
+    // ---------- search ----------
+
+    private void ClearSearch()
+    {
+        if (_search.Text.Length > 0) _search.Text = "";
+    }
+
+    private void Search(string q)
+    {
+        q = q.Trim();
+        if (q.Length == 0)
+        {
+            if (_results.Visible && _shown != null) { _results.Visible = false; _shown.View.Visible = true; _shown.View.BringToFront(); }
+            return;
+        }
+        var hits = _index.Where(x => x.title.Contains(q, StringComparison.OrdinalIgnoreCase) || x.about.Contains(q, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(x => x.title.StartsWith(q, StringComparison.OrdinalIgnoreCase)).ThenByDescending(x => x.title.Contains(q, StringComparison.OrdinalIgnoreCase))
+            .Take(30).ToList();
+        var inner = _results.Inner;
+        inner.SuspendLayout();
+        foreach (Control c in inner.Controls.Cast<Control>().ToList()) { inner.Controls.Remove(c); c.Dispose(); }
+        var head = new Label { Text = hits.Count == 0 ? "Nothing found" : $"{hits.Count} {(hits.Count == 1 ? "setting" : "settings")}", Font = Ui.Font(21f, FontStyle.Bold), ForeColor = Ui.Text, AutoSize = true, BackColor = Color.Transparent, Location = new Point(Dpi.S(Pad), Dpi.S(30)) };
+        var sub = new Label { Text = hits.Count == 0 ? $"No setting mentions “{q}”." : $"Matching “{q}”. Click one to go to it.", Font = Ui.Font(9.5f), ForeColor = Ui.Dim, AutoSize = true, BackColor = Color.Transparent, Location = new Point(Dpi.S(Pad + 1), Dpi.S(70)) };
+        inner.Controls.Add(head);
+        inner.Controls.Add(sub);
+        int y = Dpi.S(110);
+        foreach (var (title, about, page, row) in hits)
+        {
+            var hit = new SearchHit(title, page.Title, page.Icon) { Bounds = new Rectangle(Dpi.S(Pad), y, GroupW, Dpi.S(52)) };
+            var target = (page, row);
+            hit.Click += (_, _) => Go(target.page, target.row);
+            inner.Controls.Add(hit);
+            y += Dpi.S(58);
+        }
+        inner.Height = y + Dpi.S(30);
+        inner.ResumeLayout();
+        _results.ScrollTo(0, animate: false);
+        if (!_results.Visible)
+        {
+            _results.Visible = true;
+            _results.BringToFront();
+            foreach (Control c in _host.Controls) if (c is WinButton) c.BringToFront();
+        }
+    }
+
+    /// <summary>Jump to a setting: its page, scrolled to it, with the row glowing for a moment.</summary>
+    private void Go(Page p, RowPanel row)
+    {
+        ClearSearch();
+        Show(p);
+        var card = row.Parent!;
+        p.View.ScrollTo(card.Top + row.Top - Dpi.S(80));
+        row.Flash();
     }
 
     // ---------- content ----------
 
     private void Build()
     {
-        var title = new Label { Text = "cacad", Font = Ui.Font(16f, FontStyle.Bold), ForeColor = Ui.Text, AutoSize = true };
-        Add(title, 26, _y);
-        Add(new Label { Text = "The Dynamic Island for your PC. Rest the pointer on it to open it.", Font = Ui.Font(9f), ForeColor = Ui.Dim, AutoSize = true }, 28, _y + 34);
-        _y += 70;
+        // ===== Look =====
+        NewPage("look", "Look", "palette", "How the island looks: its shape, its surface and what the pill shows when it rests.");
+        NewGroup("Island");
+        Row("Shape", "A notch hanging from the top edge, or an island floating just under it.",
+            Seg(new[] { ("notch", "Notch"), ("island", "Island") }, _s.Shape, v => _s.Shape = v, 200));
+        var surfaces = new SurfaceGrid(Themes.All, _s.ThemeId);
+        surfaces.Changed += v => { _s.ThemeId = v; Changed(); };
+        Row("Surface", "Glass looks through to what's behind; the drawn ones move gently and bring their own accent. Album paints it from the song playing.", surfaces, below: true);
 
-        Header("Appearance");
-        Row("Shape", "A notch that hangs from the top edge, or a floating island just under it.",
-            Seg(new[] { ("notch", "Notch"), ("island", "Island") }, _s.Shape, v => _s.Shape = v));
-        Row("Surface", "The island's colour. The soft themes each bring their own accent, edge and a little ambience.",
-            Seg(Themes.All.Select(t => (t.Id, t.Name)), _s.ThemeId, v => _s.ThemeId = v), below: true);
-        // The Custom surface: an image of your own, or a gradient of two colours.
-        Button SmallButton(string text, int width)
-        {
-            var b = new Button { Text = text, FlatStyle = FlatStyle.Flat, ForeColor = Ui.Text, BackColor = Ui.Knob, Width = width, Height = 28 };
-            b.FlatAppearance.BorderSize = 0;
-            return b;
-        }
-        void CustomChanged() { CustomSurface.Reset(); if (_s.ThemeId != "custom") _s.ThemeId = "custom"; Changed(); }
-        var pick = SmallButton(string.IsNullOrEmpty(_s.CustomImage) ? "Choose image…" : Path.GetFileName(_s.CustomImage), 150);
+        NewGroup("Custom surface");
+        void CustomChanged() { CustomSurface.Reset(); if (_s.ThemeId != "custom") { _s.ThemeId = "custom"; surfaces.Invalidate(); } Changed(); }
+        var pick = Button(string.IsNullOrEmpty(_s.CustomImage) ? "Choose image" : Path.GetFileName(_s.CustomImage), 150, "image");
         pick.Click += (_, _) =>
         {
             using var dlg = new OpenFileDialog { Title = "Picture for the island", Filter = "Images|*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.gif|All files|*.*" };
@@ -168,79 +464,133 @@ public sealed class SettingsForm : Form
             pick.Text = Path.GetFileName(dlg.FileName);
             CustomChanged();
         };
-        var clear = SmallButton("Use colours", 110);
-        clear.Click += (_, _) => { _s.CustomImage = ""; pick.Text = "Choose image…"; CustomChanged(); };
-        var imageRow = new FlowLayoutPanel { Width = 270, Height = 30, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, BackColor = Ui.Card };
-        imageRow.Controls.Add(pick);
-        imageRow.Controls.Add(clear);
-        Row("Custom surface", "Pick Custom above, then an image of your own (cropped to fill the island), or two colours for a gradient.", imageRow);
-
-        Button Swatch(Func<string> get, Action<string> set)
+        var clear = Button("Use colours", 110);
+        clear.Click += (_, _) => { _s.CustomImage = ""; pick.Text = "Choose image"; CustomChanged(); };
+        Row("Picture", "Your own image, cropped to fill the island. Picking one switches the surface to Custom.", Pair(pick, clear));
+        PillButton Swatch(Func<string> get, Action<string> set)
         {
-            var b = SmallButton("", 60);
-            void Paint() => b.BackColor = ColorTranslator.FromHtml(get());
+            var b = new PillButton("", 54);
+            void Paint() => b.Tag = ColorTranslator.FromHtml(get());
             Paint();
+            b.Paint += (_, e) =>
+            {
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                using var br = new SolidBrush((Color)b.Tag!);
+                e.Graphics.FillEllipse(br, b.Width / 2f - Dpi.F(9), b.Height / 2f - Dpi.F(9), Dpi.F(18), Dpi.F(18));
+            };
             b.Click += (_, _) =>
             {
                 using var dlg = new ColorDialog { FullOpen = true, Color = ColorTranslator.FromHtml(get()) };
                 if (dlg.ShowDialog(this) != DialogResult.OK) return;
                 set($"#{dlg.Color.R:X2}{dlg.Color.G:X2}{dlg.Color.B:X2}");
                 Paint();
+                b.Invalidate();
                 CustomChanged();
             };
             return b;
         }
-        var colours = new FlowLayoutPanel { Width = 130, Height = 30, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, BackColor = Ui.Card };
-        colours.Controls.Add(Swatch(() => _s.CustomColor1, v => _s.CustomColor1 = v));
-        colours.Controls.Add(Swatch(() => _s.CustomColor2, v => _s.CustomColor2 = v));
-        Row("Gradient colours", "Used when no image is set.", colours);
-        Row("Dim", "Darkens the surface so the text stays easy to read.", Slider(0, 80, 5, _s.CustomDim, v => $"{v}%", v => { _s.CustomDim = v; CustomSurface.Reset(); }));
-        Row("Blur", "Softens the image.", Slider(0, 30, 2, _s.CustomBlur, v => v == 0 ? "Off" : $"{v}", v => { _s.CustomBlur = v; CustomSurface.Reset(); }));
+        Row("Gradient", "Two colours, used when no picture is set.", Pair(Swatch(() => _s.CustomColor1, v => _s.CustomColor1 = v), Swatch(() => _s.CustomColor2, v => _s.CustomColor2 = v)));
+        Row("Dim", "Darkens the surface so text stays easy to read.", Slider(0, 80, 5, _s.CustomDim, v => $"{v}%", v => { _s.CustomDim = v; CustomSurface.Reset(); }));
+        Row("Blur", "Softens the picture.", Slider(0, 30, 2, _s.CustomBlur, v => v == 0 ? "Off" : $"{v}", v => { _s.CustomBlur = v; CustomSurface.Reset(); }));
 
-        // Theme default: name the style the current surface picks, so the card says what it will look like.
+        NewGroup("The resting pill");
+        Row("Clock", "Shown in the pill while nothing is playing.", Switch(_s.ShowClock, v => _s.ShowClock = v));
+        Row("Clock face", "Scroll on the pill to flip through them too.",
+            Picker(PreviewPicker.Kind.Clock, ClockFaces.Styles.Select(s => (s.id, s.name, (string?)null)), ClockFaces.Normalize(_s.PillClockStyle), () => _s.ThemeId, v => _s.PillClockStyle = v), below: true);
+        Row("24-hour clock", "", Switch(_s.Clock24h, v => _s.Clock24h = v));
+
+        // ===== Music =====
+        NewPage("music", "Music", "music", "What the island does while something plays: the cover, the card behind it, lyrics and the visualizer.");
+        NewGroup("Card");
+        Row("Cover", "Alive drifts and catches the light like a motion cover, Beat bumps with the bass, Vinyl spins it as a record.",
+            Seg(CoverMotion.Styles, _s.CoverMotion, v => _s.CoverMotion = v, 300));
+        Row("Background", "Behind the music card: the cover's colours flowing like liquid, as streaks, or the plain surface.",
+            Seg(new[] { ("flow", "Flowing"), ("album", "Streaks"), ("plain", "Plain") }, _s.AlbumBackground ? (_s.MusicBackground == "album" ? "album" : "flow") : "plain",
+                v => { _s.AlbumBackground = v != "plain"; _s.MusicBackground = v == "plain" ? _s.MusicBackground : v; }, 260));
         string ThemeBar() => ProgressBars.ThemeDefault(_s.ThemeId);
         var barItems = new List<(string, string, string?)> { ("", "Theme", ProgressBars.Styles.First(b => b.id == ThemeBar()).name) };
         barItems.AddRange(ProgressBars.Styles.Select(b => (b.id, b.name, (string?)null)));
-        Row("Progress bar", "How the music card shows how far the song has played. Hover a card to try it.",
-            Picker(PreviewPicker.Kind.ProgressBar, barItems, _s.BarStyle, ThemeBar, v => _s.BarStyle = v), below: true);
-        Row("Visualizer", "What plays beside the artwork on the pill while music plays.",
-            Picker(PreviewPicker.Kind.Visualizer, Visualizers.Styles.Select(v => (v.id, v.name, (string?)null)), _s.Visualizer, () => "pixels", v => _s.Visualizer = v), below: true);
-        Row("Background", "Behind the music card: the cover's colours, or the plain surface.",
-            Seg(new[] { ("album", "Album colours"), ("plain", "Plain") }, _s.AlbumBackground ? "album" : "plain", v => _s.AlbumBackground = v == "album"));
+        Row("Progress bar", "Hover a style to try it.", Picker(PreviewPicker.Kind.ProgressBar, barItems, _s.BarStyle, ThemeBar, v => _s.BarStyle = v), below: true);
 
-        Header("Size and motion");
+        NewGroup("Pill");
+        Row("Lyrics", "The line being sung, in the pill. From lrclib.net (only the title, artist and length are sent), saved on your PC.", Switch(_s.Lyrics, v => _s.Lyrics = v));
+        Row("Visualizer", "What plays beside the cover in the pill.",
+            Picker(PreviewPicker.Kind.Visualizer, Visualizers.Styles.Select(v => (v.id, v.name, (string?)null)), _s.Visualizer, () => "pixels", v => _s.Visualizer = v), below: true);
+        Row("Follows the music", "The visualizer listens to the sound your PC plays, instead of a pattern.", Switch(_s.RealVisualizer, v => _s.RealVisualizer = v));
+
+        // ===== Island =====
+        NewPage("island", "Island", "sliders-horizontal", "Its size, how it moves, when it gets out of the way, and the ways to drive it.");
+        NewGroup("Size");
         Row("Pill width", "", Slider(140, 320, 2, (int)_s.PillWidth, v => $"{v} px", v => _s.PillWidth = v));
         Row("Pill height", "", Slider(28, 48, 1, (int)_s.PillHeight, v => $"{v} px", v => _s.PillHeight = v));
         Row("Card width", "", Slider(360, 520, 4, (int)_s.CardWidth, v => $"{v} px", v => _s.CardWidth = v));
         Row("Notch flare", "How far the notch's top corners curve out into the edge.", Slider(0, 20, 1, (int)_s.CornerFlare, v => $"{v} px", v => _s.CornerFlare = v));
         Row("Island gap", "The space above the floating island.", Slider(0, 30, 1, _s.TopOffset, v => $"{v} px", v => _s.TopOffset = v));
+
+        NewGroup("Motion");
         Row("Open delay", "How long the pointer rests before the card opens.", Slider(0, 1000, 25, _s.OpenDelayMs, v => $"{v} ms", v => _s.OpenDelayMs = v));
         Row("Close delay", "", Slider(0, 1500, 20, _s.CloseDelayMs, v => $"{v} ms", v => _s.CloseDelayMs = v));
         Row("Animation speed", "", Slider(50, 200, 10, _s.AnimationSpeedPct, v => $"{v}%", v => _s.AnimationSpeedPct = v));
 
-        Header("Behaviour");
-        Row("Clock in the pill", "Shown while nothing is playing.", Switch(_s.ShowClock, v => _s.ShowClock = v));
-        Row("Clock face", "How the time looks in the pill. You can also scroll on the pill to flip through them.",
-            Picker(PreviewPicker.Kind.Clock, ClockFaces.Styles.Select(s => (s.id, s.name, (string?)null)), ClockFaces.Normalize(_s.PillClockStyle), () => _s.ThemeId, v => _s.PillClockStyle = v), below: true);
-        Row("24-hour clock", "", Switch(_s.Clock24h, v => _s.Clock24h = v));
-        Row("Hide until hover", "Keep the top edge clear; the island appears when the pointer reaches it.", Switch(_s.HideUntilHover, v => _s.HideUntilHover = v));
-        Row("Hide in fullscreen", "Get out of the way of games, videos and presentations.", Switch(_s.HideInFullscreen, v => _s.HideInFullscreen = v));
-        Row("One mute key", "Ctrl+Alt+M mutes every microphone at once, in every app.", Switch(_s.MicMuteHotkey, v => _s.MicMuteHotkey = v));
-        Row("Launch at startup", "", Switch(StartupRegistrar.IsEnabled, v => { StartupRegistrar.SetEnabled(v); _s.LaunchAtStartup = v; }));
+        NewGroup("Behaviour");
+        Row("Hide until hover", "Keep the top edge clear; it appears when the pointer reaches it.", Switch(_s.HideUntilHover, v => _s.HideUntilHover = v));
+        Row("Hide in fullscreen", "Out of the way of games, videos and presentations.", Switch(_s.HideInFullscreen, v => _s.HideInFullscreen = v));
+        Row("One mute key", "Ctrl+Alt+M mutes every microphone, in every app.", Switch(_s.MicMuteHotkey, v => _s.MicMuteHotkey = v));
+        Row("Start with Windows", "", Switch(StartupRegistrar.IsEnabled, v => { StartupRegistrar.SetEnabled(v); _s.LaunchAtStartup = v; }));
 
-        Header("Live");
-        Row("Downloads", "A download in your Downloads folder shows in the pill; tap the finished toast to open it.", Switch(_s.LiveDownloads, v => _s.LiveDownloads = v));
-        Row("Call timer", "While an app uses your microphone (Zoom, Teams, Discord…), the pill shows the call and its length.", Switch(_s.CallTimer, v => _s.CallTimer = v));
-        Row("Charging", "A green surge across the pill when you plug in.", Switch(_s.ChargingAnimation, v => _s.ChargingAnimation = v));
-        Row("Volume and brightness", "Changing the volume or brightness shows a bar in the pill.", Switch(_s.SystemHud, v => _s.SystemHud = v));
-        Row("Hide Windows' volume pop-up", "Windows 10 only: its own pop-up hides while cacad shows the bar (it comes back when cacad quits).", Switch(_s.HideWindowsOsd, v => _s.HideWindowsOsd = v));
-        Row("Caps Lock and Num Lock", "A moment in the pill when you switch them.", Switch(_s.LockPeeks, v => _s.LockPeeks = v));
+        NewGroup("Gestures and keys");
+        Row("On the pill", "Swipe sideways (touchpad): next or previous · Middle-click: play or pause · Hold: mute the mic · Scroll: volume while music plays, clock faces otherwise.", new Label { Width = 1, Height = 1, BackColor = Color.Transparent });
+        Row("Show or hide the island", "", Keys("Ctrl + Alt + N"));
+        Row("Open settings", "", Keys("Ctrl + Alt + S"));
+        Row("Mute microphone", "", Keys("Ctrl + Alt + M"));
+
+        // ===== Live =====
+        NewPage("live", "Live", "zap", "Things happening on your PC that show up in the pill for a moment, and the ones that stay while they last.");
+        NewGroup("Peeks");
+        Row("Notifications", "Messages from your apps, for a few seconds. Click to open the notification centre; right-click to mute that app.", Switch(_s.Notifications, v => _s.Notifications = v));
+        Row("Hide message text", "Show who it's from, not what it says.", Switch(_s.NotificationsPrivate, v => _s.NotificationsPrivate = v));
+        Row("Volume and brightness", "A bar in the pill when you change them.", Switch(_s.SystemHud, v => _s.SystemHud = v));
+        Row("Hide Windows' volume pop-up", "Windows 10: its own pop-up hides while cacad shows the bar.", Switch(_s.HideWindowsOsd, v => _s.HideWindowsOsd = v));
+        Row("Caps Lock and Num Lock", "", Switch(_s.LockPeeks, v => _s.LockPeeks = v));
         Row("Wi-Fi", "The network you joined, or that you went offline.", Switch(_s.NetworkPeeks, v => _s.NetworkPeeks = v));
-        Row("Devices", "Bluetooth headphones and other devices connecting, and USB drives plugged in (click to open).", Switch(_s.DevicePeeks, v => _s.DevicePeeks = v));
-        Row("Screenshots", "After a screenshot, its thumbnail in the pill: click to open, right-click to save.", Switch(_s.ScreenshotPeeks, v => _s.ScreenshotPeeks = v));
-        Row("Weather", "A Weather tab and a heads-up before rain. From open-meteo.com: only your location (or the city below) is sent.", Switch(_s.Weather, v => { _s.Weather = v; IslandWindow.Instance?.Weather.Refresh(); }));
-        var city = new Button { Text = string.IsNullOrEmpty(_s.WeatherCity) ? "My location" : _s.WeatherCity, FlatStyle = FlatStyle.Flat, ForeColor = Ui.Text, BackColor = Ui.Knob, Width = 140, Height = 28 };
-        city.FlatAppearance.BorderSize = 0;
+        Row("Devices", "Bluetooth devices connecting and USB drives plugged in.", Switch(_s.DevicePeeks, v => _s.DevicePeeks = v));
+        Row("Screenshots", "The thumbnail, right after: click to open, right-click to save.", Switch(_s.ScreenshotPeeks, v => _s.ScreenshotPeeks = v));
+        Row("Smart clipboard", "Copy a code, a colour, an email or an address and the pill offers what to do with it.", Switch(_s.SmartPeeks, v => _s.SmartPeeks = v));
+
+        NewGroup("Power");
+        Row("Charging", "A green surge across the pill when you plug in.", Switch(_s.ChargingAnimation, v => _s.ChargingAnimation = v));
+        Row("Battery", "When you unplug (with the time left), when it runs low, and when it's full.", Switch(_s.BatteryPeeks, v => _s.BatteryPeeks = v));
+
+        NewGroup("Activities");
+        Row("Downloads", "A download shows in the pill while it runs; tap the finished one to open it.", Switch(_s.LiveDownloads, v => _s.LiveDownloads = v));
+        Row("Call timer", "While an app uses your microphone, the call and its length.", Switch(_s.CallTimer, v => _s.CallTimer = v));
+        Row("Focus session", "Right-click the island › Focus. A ring counts down and a chime ends it.", Slider(5, 90, 5, _s.FocusMinutes, v => $"{v} min", v => _s.FocusMinutes = v));
+
+        NewGroup("Calendar");
+        Row("Meeting countdown", "Before each event the pill counts down; tap it to join the Teams, Meet or Zoom call. Reads Windows' calendars on this PC.",
+            Switch(_s.CalendarPeeks, v => { _s.CalendarPeeks = v; IslandWindow.Instance?.Features?.Agenda.Refresh(); }));
+        Row("Heads-up", "How long before an event the countdown starts.", Slider(1, 30, 1, _s.CalendarLead, v => $"{v} min", v => _s.CalendarLead = v));
+        var links = Button("", 150, "link");
+        void LinksText() => links.Text = _s.CalendarLinks.Count == 0 ? "Add link" : $"{_s.CalendarLinks.Count} linked · add";
+        LinksText();
+        links.Click += (_, _) =>
+        {
+            string? v = InputDialog.Ask("Calendar link", "An .ics address (leave empty to remove all links)", Themes.Get(_s.ThemeId));
+            if (v == null) return;
+            v = v.Trim();
+            if (v.Length == 0) _s.CalendarLinks.Clear();
+            else if (Uri.TryCreate(v.StartsWith("webcal://", StringComparison.OrdinalIgnoreCase) ? "https://" + v[9..] : v, UriKind.Absolute, out var u) && u.Scheme == "https")
+            { if (!_s.CalendarLinks.Contains(v)) _s.CalendarLinks.Add(v); }
+            else { MessageBox.Show(this, "That doesn't look like an https:// or webcal:// calendar address.", "cacad"); return; }
+            LinksText();
+            IslandWindow.Instance?.Features?.Agenda.Refresh();
+            Changed();
+        };
+        Row("Calendar links", "Calendars Windows doesn't have, as an .ics address (Google Calendar › Settings › \"Secret address in iCal format\").", links);
+
+        NewGroup("Weather");
+        Row("Weather", "A Weather tab and a heads-up before rain. From open-meteo.com: only your location is sent.", Switch(_s.Weather, v => { _s.Weather = v; IslandWindow.Instance?.Weather.Refresh(); }));
+        var city = Button(string.IsNullOrEmpty(_s.WeatherCity) ? "My location" : _s.WeatherCity, 150, "globe");
         city.Click += (_, _) =>
         {
             string? v = InputDialog.Ask("Weather for", "A city, e.g. Hyderabad (leave empty to use Windows' location)", Themes.Get(_s.ThemeId));
@@ -250,54 +600,38 @@ public sealed class SettingsForm : Form
             IslandWindow.Instance?.Weather.Refresh();
             Changed();
         };
-        Row("Weather place", "Windows' location needs Settings › Privacy › Location turned on for desktop apps.", city);
-        Row("Temperature", "", Seg(new[] { ("c", "°C"), ("f", "°F") }, _s.WeatherFahrenheit ? "f" : "c", v => { _s.WeatherFahrenheit = v == "f"; IslandWindow.Instance?.Weather.Refresh(); }));
-        Row("Notifications", "Messages from your apps (WhatsApp, Discord, Mail…) show on the island for a few seconds. Click one to open the notification centre; right-click to mute that app.", Switch(_s.Notifications, v => _s.Notifications = v));
-        Row("Hide message text", "Show who it is from, but not what it says.", Switch(_s.NotificationsPrivate, v => _s.NotificationsPrivate = v));
-        Row("Smart clipboard", "Copy a message with a code, a colour, an email or an address, and the pill offers what to do with it.", Switch(_s.SmartPeeks, v => _s.SmartPeeks = v));
-        Row("Lyrics in the pill", "While a song plays, the line being sung shows in the pill. Lyrics come from lrclib.net (only the song's title, artist and length are sent) and are saved on your PC.", Switch(_s.Lyrics, v => _s.Lyrics = v));
-        Row("Visualizer follows the music", "The pill's visualizer listens to the sound your PC plays, instead of a pattern.", Switch(_s.RealVisualizer, v => _s.RealVisualizer = v));
-        Row("Focus session", "Right-click the island › Focus. A ring in the pill counts down, and a chime ends it.", Slider(5, 90, 5, _s.FocusMinutes, v => $"{v} min", v => _s.FocusMinutes = v));
+        Row("Place", "Windows' location needs Settings › Privacy › Location on for desktop apps.", city);
+        Row("Temperature", "", Seg(new[] { ("c", "°C"), ("f", "°F") }, _s.WeatherFahrenheit ? "f" : "c", v => { _s.WeatherFahrenheit = v == "f"; IslandWindow.Instance?.Weather.Refresh(); }, 110));
 
-        Header("Companion");
-        Row("Companion", "A little friend on the island that reacts to what you're doing: music, coding, calls, downloads, the battery, the time of day…",
-            Switch(_s.Companion, v => _s.Companion = v));
-        (string, string, string) Now() => (_s.CompanionSpecies, _s.CompanionSkin, _s.CompanionStyle);
-        var who = Picker(PreviewPicker.Kind.Companion, CatArt.Species.Select(s => (s.Id, s.Name, (string?)null)), _s.CompanionSpecies,
-            () => _s.CompanionSkin, v => _s.CompanionSpecies = v);
-        var style = Picker(PreviewPicker.Kind.Style, CatArt.Styles.Select(s => (s.Id, s.Name, (string?)null)), _s.CompanionStyle,
-            () => _s.CompanionSpecies, v => _s.CompanionStyle = v);
-        var skin = Picker(PreviewPicker.Kind.Skin, CatArt.Skins.Select(s => (s.Id, s.Name, (string?)null)), _s.CompanionSkin,
-            () => _s.CompanionSpecies, v => _s.CompanionSkin = v);
-        who.CompanionNow = style.CompanionNow = skin.CompanionNow = Now;
+        NewGroup("Phone");
+        Row("Send to phone", "Drop files on the island's Send side (or the shelf's send button) to send them with LocalSend, straight over your Wi-Fi. Open LocalSend on the phone.",
+            Switch(_s.LocalSend, v => _s.LocalSend = v));
+
+        // ===== Companion =====
+        NewPage("companion", "Companion", "heart", "A little friend on the island that reacts to what you're doing.");
+        NewGroup("Your companion");
+        Row("Companion", "Music, coding, calls, downloads, the battery, the time of day… it notices.", Switch(_s.Companion, v => _s.Companion = v));
+        (string, string, string, string) Now() => (_s.CompanionSpecies, _s.CompanionSkin, _s.CompanionStyle, _s.CompanionOutfit);
+        var who = Picker(PreviewPicker.Kind.Companion, CatArt.Species.Select(s => (s.Id, s.Name, (string?)null)), _s.CompanionSpecies, () => _s.CompanionSkin, v => _s.CompanionSpecies = v);
+        var style = Picker(PreviewPicker.Kind.Style, CatArt.Styles.Select(s => (s.Id, s.Name, (string?)null)), _s.CompanionStyle, () => _s.CompanionSpecies, v => _s.CompanionStyle = v);
+        var skin = Picker(PreviewPicker.Kind.Skin, CatArt.Skins.Select(s => (s.Id, s.Name, (string?)null)), _s.CompanionSkin, () => _s.CompanionSpecies, v => _s.CompanionSkin = v);
+        var outfit = Picker(PreviewPicker.Kind.Outfit, CatArt.Outfits.Select(o => (o.Id, o.Name, (string?)null)), _s.CompanionOutfit, () => _s.CompanionSpecies, v => _s.CompanionOutfit = v);
+        outfit.LockedUntil = id => CatArt.Outfits.FirstOrDefault(o => o.Id == id) is { } o && o.Level > Pet.LevelFor(_s.PetXp) ? o.Level : 0;
+        who.CompanionNow = style.CompanionNow = skin.CompanionNow = outfit.CompanionNow = Now;
         Row("Who", "Every companion knows every reaction.", who, below: true);
-        Row("Style", "How your companion is drawn: pixel art, anime, a flat ink toon, a cute kawaii mascot, or a hand-drawn sketch. Every companion has every style.", style, below: true);
-        Row("Skin", "Natural is each companion's own coat; the others fit any of them, in every style.", skin, below: true);
-        // The companion game: level, happiness, and the hats its level has unlocked.
+        Row("Style", "Pixel, anime, toon, cute or sketch. Every companion has every style.", style, below: true);
+        Row("Outfit", "Dress it up: cowboy, pirate, astronaut, ninja… New outfits unlock as it levels up (see Level below).", outfit, below: true);
+        Row("Fur", "Natural is each one's own coat; the others fit any of them.", skin, below: true);
+
+        NewGroup("Level");
         int level = Pet.LevelFor(_s.PetXp);
         double happy = Math.Clamp(_s.PetHappy - (DateTime.Now - _s.PetFedAt).TotalHours * 3, 0, 100);
-        string next = Pet.Hats.FirstOrDefault(h => h.Level > level) is { } nh ? $" Next hat at level {nh.Level}: {nh.Name}." : "";
-        var stats = new Label
-        {
-            AutoSize = false, Width = 230, Height = 56, ForeColor = Ui.Text, BackColor = Color.Transparent, Font = Ui.Font(10.5f, FontStyle.Bold),
-            Text = $"Level {level}  ·  {_s.PetXp - Pet.Need(level)}/{Pet.Need(level + 1) - Pet.Need(level)} XP\nHappiness {happy:0}%",
-            TextAlign = ContentAlignment.MiddleRight,
-        };
-        stats.Height = TextRenderer.MeasureText(stats.Text, stats.Font).Height + 8;   // fit both lines at any display scale
-        Row("Level and happiness", "Feed it by finishing focus sessions (most), timers and to-dos; petting it in the card cheers it up. It gets hungry if it isn't fed for a day." + next, stats);
-        var hats = Pet.Hats.Where(h => h.Level <= level).Select(h => (h.Id, h.Name)).ToArray();
-        Row("Hat", hats.Length > 1 ? "Hats unlock as it levels up." : "Reach level 2 to unlock the first hat.",
-            Seg(hats, hats.Any(h => h.Id == _s.PetHat) ? _s.PetHat : "", v => _s.PetHat = v), below: true);
-        Row("Typing reactions", "Counts how fast you type (never what) for the typing pose, and spots one secret word.",
-            Switch(_s.CompanionTyping, v => { _s.CompanionTyping = v; IslandWindow.Instance?.Companion?.SetTyping(v); }));
-        foreach (var (id, name, about) in Companion.Groups)
-            Row(name, about, Switch(!_s.CompanionOff.Contains(id), v =>
-            {
-                _s.CompanionOff.Remove(id);
-                if (!v) _s.CompanionOff.Add(id);
-            }));
-        var bday = new Button { Text = string.IsNullOrEmpty(_s.Birthday) ? "Set" : _s.Birthday, FlatStyle = FlatStyle.Flat, ForeColor = Ui.Text, BackColor = Ui.Knob, Width = 90, Height = 28 };
-        bday.FlatAppearance.BorderSize = 0;
+        var nextUp = CatArt.Outfits.Where(o => o.Level > level).GroupBy(o => o.Level).OrderBy(g => g.Key).FirstOrDefault();
+        string next = nextUp != null ? $" Level {nextUp.Key} unlocks: {string.Join(", ", nextUp.Select(o => o.Name))}." : " Every outfit is unlocked.";
+        Row("Level and happiness", "Feed it by finishing focus sessions, timers and to-dos; petting it cheers it up." + next,
+            new StatBadge($"Level {level}", $"{_s.PetXp - Pet.Need(level)}/{Pet.Need(level + 1) - Pet.Need(level)} XP · {happy:0}% happy",
+                (float)(_s.PetXp - Pet.Need(level)) / Math.Max(1, Pet.Need(level + 1) - Pet.Need(level))));
+        var bday = Button(string.IsNullOrEmpty(_s.Birthday) ? "Set" : _s.Birthday, 100);
         bday.Click += (_, _) =>
         {
             string? v = InputDialog.Ask("Your birthday", "Month-day, e.g. 03-27 (leave empty to clear)", Themes.Get(_s.ThemeId));
@@ -309,90 +643,331 @@ public sealed class SettingsForm : Form
             bday.Text = string.IsNullOrEmpty(_s.Birthday) ? "Set" : _s.Birthday;
             Changed();
         };
-        Row("Birthday", "The cat wears a party hat on the day.", bday);
+        Row("Birthday", "It wears a party hat on the day.", bday);
 
-        Header("Gestures");
-        Row("On the pill", "Swipe sideways (touchpad): next or previous track · Middle-click: play or pause · Hold: mute the microphone · Scroll: volume while music plays, clock faces otherwise.", new Label { Width = 1, Height = 1 });
+        NewGroup("Reactions");
+        Row("Typing", "Counts how fast you type (never what) for the typing pose, and spots one secret word.",
+            Switch(_s.CompanionTyping, v => { _s.CompanionTyping = v; IslandWindow.Instance?.Companion?.SetTyping(v); }));
+        foreach (var (id, name, about) in Companion.Groups)
+            Row(name, about, Switch(!_s.CompanionOff.Contains(id), v =>
+            {
+                _s.CompanionOff.Remove(id);
+                if (!v) _s.CompanionOff.Add(id);
+            }));
 
-        Header("Shortcuts");
-        Row("Show or hide the island", "", KeyLabel("Ctrl + Alt + N"));
-        Row("Open settings", "", KeyLabel("Ctrl + Alt + S"));
-        Row("Mute microphone", "", KeyLabel("Ctrl + Alt + M"));
-
-        Header("Performance");
-        Row("C3E · surface engine",
-            "Makes the surfaces cheaper to draw without changing how they look. Glass looks at the screen behind it less often while nothing changes " +
-            "(and right away when something does); the animated surfaces render their next frame on a background thread; the glass worker reuses " +
-            "its buffers instead of allocating new ones.",
+        // ===== Performance =====
+        NewPage("performance", "Performance", "gauge", "Two engines keep cacad light. Both leave how it looks untouched.");
+        NewGroup("Engines");
+        Row("C3E · surfaces", "Glass looks at the screen behind it only when something changed; animated surfaces render ahead on a background thread.",
             Switch(_s.EngineC3E, v => _s.EngineC3E = v));
-        Row("Z3R · app engine",
-            "Makes the whole app lighter. While only the companion moves, just its patch is redrawn, not the whole island. After 20 seconds of " +
-            "nothing happening, cacad rests in Windows' efficiency mode at a lower priority and hands unused memory back, and wakes the instant " +
-            "you hover, a song plays or anything shows.",
+        Row("Z3R · the app", "Redraws just the companion when only it moves; after 20 quiet seconds rests in Windows' efficiency mode and gives memory back.",
             Switch(_s.EngineZ3R, v => _s.EngineZ3R = v));
-        var live = new Label { AutoSize = false, Width = 300, Height = 22, ForeColor = Ui.Text, BackColor = Color.Transparent, Font = Ui.Font(9.5f, FontStyle.Bold), TextAlign = ContentAlignment.MiddleRight, Text = Z3R.Stats() };
+        NewGroup("Right now");
+        var live = new StatBadge("", Z3R.Stats(), -1) { Width = Dpi.S(320) };
         var liveTimer = new System.Windows.Forms.Timer { Interval = 1500 };
-        liveTimer.Tick += (_, _) => { if (Visible) live.Text = Z3R.Stats(); };
+        liveTimer.Tick += (_, _) => { if (Visible) live.Sub = Z3R.Stats(); };
         liveTimer.Start();
         live.Disposed += (_, _) => liveTimer.Dispose();
-        Row("Right now", "cacad's own use of your PC, live.", live);
+        Row("cacad's use of your PC", "Live.", live);
 
-        Header("Updates");
-        Row("Updates", "New versions come from cacad's GitHub releases. Automatic downloads them and installs the next time your PC is idle (a quick restart; your settings stay).",
-            Seg(new[] { ("auto", "Automatic"), ("notify", "Just tell me"), ("off", "Off") }, _s.Updates, v => _s.Updates = v), below: true);
-        var check = new Button { Text = "Check now", FlatStyle = FlatStyle.Flat, ForeColor = Ui.Text, BackColor = Ui.Knob, Width = 110, Height = 28, Enabled = Updater.Enabled };
-        check.FlatAppearance.BorderSize = 0;
-        var up = Updater.Instance;
-        string Status() => up?.Status ?? $"Version {Updater.CurrentText}.";
-        check.Click += (_, _) => { if (up != null) _ = up.Check(true); };
-        Row($"cacad {Updater.CurrentText}", Status(), check);
-        // Keep the status line (the row's description) current while Settings is open.
-        var statusLabel = _scroll.Controls.OfType<Panel>().LastOrDefault()?.Controls.OfType<Label>().ElementAtOrDefault(1);
-        if (statusLabel != null) statusLabel.AutoEllipsis = true;
-        if (up != null && statusLabel != null)
-        {
-            void Refresh() { if (!statusLabel.IsDisposed) statusLabel.Text = up.Status; }
-            up.Changed += () => { if (statusLabel.IsHandleCreated) statusLabel.BeginInvoke(Refresh); };
-        }
+        // ===== About =====
+        NewPage("about", "About", "globe", $"cacad {Updater.CurrentText} · free and open source under the GPL-3.0.");
+        NewGroup("Updates");
+        Row("Updates", "New versions come from cacad's GitHub releases. Automatic installs them the next time your PC is idle (a quick restart; settings stay).",
+            Seg(new[] { ("auto", "Automatic"), ("notify", "Just tell me"), ("off", "Off") }, _s.Updates, v => _s.Updates = v, 320), below: true);
+        var check = Button("Check now", 130, "download");
+        check.Primary = true;
+        check.Enabled = Updater.Enabled;
+        check.Click += (_, _) => { if (Updater.Instance is { } u) _ = u.Check(true); };
+        _versionRow = Row($"Version {Updater.CurrentText}", "", check);
 
-        Header("Data");
-        var open = new Button { Text = "Open folder", FlatStyle = FlatStyle.Flat, ForeColor = Ui.Text, BackColor = Ui.Knob, Width = 110, Height = 28 };
-        open.FlatAppearance.BorderSize = 0;
+        NewGroup("Your data");
+        var open = Button("Open folder", 130, "folder-open");
         open.Click += (_, _) => Shell.Open(SettingsStore.DataDir);
-        Row("Your data stays on this PC", "Settings, clipboard history, notes and the shelf live in your AppData folder. cacad only goes online for lyrics (lrclib.net), weather (open-meteo.com) and updates (github.com).", open);
-
-        _scroll.Controls.Add(new Panel { Location = new Point(0, _y + 20), Size = new Size(1, 1), BackColor = Ui.Bg });
+        Row("Stays on this PC", "Settings, clipboard history, notes and the shelf live in your AppData folder. cacad goes online only for lyrics, weather, calendar links you add, and updates.", open);
+        var repo = Button("GitHub", 110, "external-link");
+        repo.Click += (_, _) => Shell.Open("https://github.com/" + Updater.Repo);
+        Row("Source code", "Issues and pull requests welcome.", repo);
     }
 
-    private static Label KeyLabel(string keys) => new()
+    private static FlowLayoutPanel Pair(Control a, Control b)
     {
-        Text = keys,
-        AutoSize = false,
-        Size = new Size(130, 26),
-        TextAlign = ContentAlignment.MiddleCenter,
-        ForeColor = Ui.Text,
-        BackColor = Ui.Knob,
-        Font = Ui.Font(9f),
-    };
+        var f = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, WrapContents = false, BackColor = Color.Transparent, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty };
+        a.Margin = new Padding(0, 0, Dpi.S(8), 0);
+        b.Margin = Padding.Empty;
+        f.Controls.Add(a);
+        f.Controls.Add(b);
+        return f;
+    }
+}
 
-    public void ShowAndFocus()
+/// <summary>One card of settings rows, rounded, with hairlines between the rows.</summary>
+internal sealed class GroupCard : Panel
+{
+    private readonly List<RowPanel> _rows = new();
+    public event Action? Grew;
+
+    public GroupCard()
     {
-        if (!Visible) Show();
-        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
-        BringToFront();
-        Activate();
+        DoubleBuffered = true;
+        BackColor = Color.Transparent;
+        SetStyle(ControlStyles.SupportsTransparentBackColor | ControlStyles.ResizeRedraw | ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
     }
 
-    protected override void OnFormClosing(FormClosingEventArgs e)
+    public void Add(RowPanel row)
     {
-        if (e.CloseReason == CloseReason.UserClosing)
+        _rows.Add(row);
+        Controls.Add(row);
+        row.SizeChanged += (_, _) => { Restack(); Grew?.Invoke(); };
+        Restack();
+    }
+
+    public void Restack()
+    {
+        int y = Dpi.S(4);
+        foreach (var r in _rows)
         {
-            _s.Save();
-            e.Cancel = true;
-            Hide();
-            return;
+            r.Location = new Point(Dpi.S(4), y);
+            r.Width = Width - Dpi.S(8);
+            y += r.Height + 1;   // the hairline between rows shows in the gap
         }
-        base.OnFormClosing(e);
+        Height = y + Dpi.S(4);
+        Invalidate();
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.Clear(Ui.Bg);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var r = new RectangleF(0.5f, 0.5f, Width - 1, Height - 1);
+        using var path = Ui.Round(r, Dpi.F(16));
+        using (var b = new SolidBrush(Ui.Card)) g.FillPath(b, path);
+        using (var pen = new Pen(Color.FromArgb(34, 255, 255, 255))) g.DrawPath(pen, path);
+        using var line = new Pen(Color.FromArgb(22, 255, 255, 255));
+        for (int i = 1; i < _rows.Count; i++)
+            g.DrawLine(line, Dpi.F(22), _rows[i].Top - 1, Width - Dpi.F(22), _rows[i].Top - 1);
+    }
+}
+
+/// <summary>A row of a group: its name, a line about it, and its control. Lights up softly under the pointer.</summary>
+internal sealed class RowPanel : Panel
+{
+    private readonly Label _title, _about;
+    private readonly Control _control;
+    private readonly bool _below;
+    private float _hover, _flash;
+
+    public RowPanel(string title, string about, Control control, bool below, int width)
+    {
+        _control = control;
+        _below = below;
+        DoubleBuffered = true;
+        BackColor = Color.Transparent;
+        SetStyle(ControlStyles.SupportsTransparentBackColor | ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
+        _title = new Label { Text = title, Font = Ui.Font(9.75f, FontStyle.Bold), ForeColor = Ui.Text, AutoSize = false, BackColor = Color.Transparent };
+        _about = new Label { Text = about, Font = Ui.Font(8.75f), ForeColor = Ui.Dim, AutoSize = false, BackColor = Color.Transparent };
+        try { control.BackColor = Color.Transparent; } catch (ArgumentException) { control.BackColor = Ui.Card; }   // some controls can't be see-through
+        Controls.Add(_title);
+        Controls.Add(_about);
+        Controls.Add(control);
+        Width = width - Dpi.S(8);
+        foreach (Control c in new Control[] { this, _title, _about })
+        {
+            c.MouseEnter += (_, _) => Hover();
+            c.MouseLeave += (_, _) => Hover();
+        }
+        control.MouseEnter += (_, _) => Hover();
+        control.MouseLeave += (_, _) => Hover();
+        control.SizeChanged += (_, _) => Arrange();
+        Arrange();
+    }
+
+    public string About
+    {
+        get => _about.Text;
+        set { _about.Text = value; Arrange(); }
+    }
+
+    private void Arrange()
+    {
+        int padX = Dpi.S(20), padY = Dpi.S(14);
+        int textW = _below ? Width - padX * 2 : Width - _control.Width - padX * 2 - Dpi.S(20);
+        textW = Math.Max(Dpi.S(80), textW);
+        _title.SetBounds(padX, padY, textW, Dpi.S(20));
+        int aboutH = string.IsNullOrEmpty(_about.Text) ? 0 : TextRenderer.MeasureText(_about.Text, _about.Font, new Size(textW, 999), TextFormatFlags.WordBreak).Height;
+        _about.SetBounds(padX, padY + Dpi.S(21), textW, aboutH);
+        int textBottom = string.IsNullOrEmpty(_about.Text) ? padY + Dpi.S(20) : _about.Bottom;
+        int h;
+        if (_below)
+        {
+            _control.Width = Width - padX * 2;
+            _control.Location = new Point(padX, textBottom + Dpi.S(12));
+            h = _control.Bottom + padY + Dpi.S(2);
+        }
+        else
+        {
+            h = Math.Max(textBottom + padY, _control.Height + padY * 2);
+            _control.Location = new Point(Width - _control.Width - padX, (h - _control.Height) / 2);
+        }
+        if (Height != h) Height = h;
+    }
+
+    protected override void OnResize(EventArgs e) { base.OnResize(e); Arrange(); }
+
+    private void Hover() => UiAnim.Run(() =>
+    {
+        bool inside = Visible && ClientRectangle.Contains(PointToClient(Cursor.Position));
+        bool m = UiAnim.Ease(ref _hover, inside ? 1 : 0, 12) | UiAnim.Ease(ref _flash, 0, 1.6f);
+        Invalidate();
+        return m;
+    });
+
+    /// <summary>Glow for a moment (found through search).</summary>
+    public void Flash() { _flash = 1; Hover(); }
+
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.Clear(Ui.Card);
+        float a = Math.Max(_hover * 0.05f, _flash * 0.22f);
+        if (a <= 0.003f) return;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using var path = Ui.Round(new RectangleF(Dpi.F(2), Dpi.F(2), Width - Dpi.F(4), Height - Dpi.F(4)), Dpi.F(12));
+        var col = _flash > _hover * 0.25f ? Ui.Violet : Color.White;
+        using var b = new SolidBrush(Color.FromArgb((int)(255 * a), col));
+        g.FillPath(b, path);
+    }
+}
+
+/// <summary>A small readout: a bold line, a dim line, and optionally a progress bar.</summary>
+internal sealed class StatBadge : Control
+{
+    private readonly string _main;
+    private string _sub;
+    private readonly float _progress;
+    private float _shown;
+
+    public StatBadge(string main, string sub, float progress)
+    {
+        _main = main; _sub = sub; _progress = progress;
+        Size = new Size(Dpi.S(230), Dpi.S(main.Length == 0 ? 26 : 48));
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor, true);
+        BackColor = Color.Transparent;
+        if (progress >= 0) UiAnim.Run(() => { bool m = UiAnim.Ease(ref _shown, Math.Clamp(_progress, 0, 1), 4); Invalidate(); return m; });
+    }
+
+    public string Sub { get => _sub; set { _sub = value; Invalidate(); } }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        int y = 0;
+        if (_main.Length > 0)
+        {
+            using var f = Ui.Font(10.5f, FontStyle.Bold);
+            TextRenderer.DrawText(g, _main, f, new Rectangle(0, 0, Width, Dpi.S(20)), Ui.Text, TextFormatFlags.Right | TextFormatFlags.NoPadding);
+            y = Dpi.S(20);
+        }
+        using (var f = Ui.Font(8.75f))
+            TextRenderer.DrawText(g, _sub, f, new Rectangle(0, y, Width, Dpi.S(18)), Ui.Dim, TextFormatFlags.Right | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+        if (_progress < 0) return;
+        var track = new RectangleF(Width - Dpi.F(150), Height - Dpi.F(6), Dpi.F(150), Dpi.F(4));
+        using (var p = Ui.Round(track, Dpi.F(2))) using (var b = new SolidBrush(Ui.Knob)) g.FillPath(b, p);
+        using (var p = Ui.Round(new RectangleF(track.X, track.Y, Math.Max(Dpi.F(4), track.Width * _shown), track.Height), Dpi.F(2))) using (var b = new SolidBrush(Ui.Violet)) g.FillPath(b, p);
+    }
+}
+
+/// <summary>The sidebar's search field: a rounded box with a magnifier.</summary>
+internal sealed class SearchBox : Panel
+{
+    public readonly TextBox Box;
+    private readonly Label _hint;
+    private float _focus;
+
+    public SearchBox()
+    {
+        DoubleBuffered = true;
+        BackColor = Ui.Side;
+        Cursor = Cursors.IBeam;
+        Box = new TextBox { BorderStyle = BorderStyle.None, BackColor = Color.FromArgb(31, 31, 35), ForeColor = Ui.Text, Font = Ui.Font(9.5f) };
+        // Our own hint over the box (Windows hides a placeholder while the box has focus, and it gets focus on open).
+        _hint = new Label { Text = "Search settings", ForeColor = Color.FromArgb(118, 118, 126), BackColor = Color.FromArgb(31, 31, 35), Font = Ui.Font(9.5f), AutoSize = false, Cursor = Cursors.IBeam };
+        _hint.Click += (_, _) => Box.Focus();
+        Box.TextChanged += (_, _) => _hint.Visible = Box.TextLength == 0;
+        Controls.Add(_hint);
+        Controls.Add(Box);
+        _hint.BringToFront();
+        Click += (_, _) => Box.Focus();
+        Box.GotFocus += (_, _) => Animate();
+        Box.LostFocus += (_, _) => Animate();
+        Box.KeyDown += (_, e) => { if (e.KeyCode == System.Windows.Forms.Keys.Escape && Box.Text.Length > 0) { Box.Text = ""; e.SuppressKeyPress = true; e.Handled = true; } };
+    }
+
+    private void Animate() => UiAnim.Run(() => { bool m = UiAnim.Ease(ref _focus, Box.Focused ? 1 : 0, 14); Invalidate(); return m; });
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        int h = Box.PreferredHeight;
+        Box.SetBounds(Dpi.S(34), (Height - h) / 2, Width - Dpi.S(44), h);
+        _hint.SetBounds(Box.Left, Box.Top, Box.Width, h);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var r = new RectangleF(0.5f, 0.5f, Width - 1, Height - 1);
+        using var path = Ui.Round(r, Dpi.F(10));
+        using (var b = new SolidBrush(Color.FromArgb(31, 31, 35))) g.FillPath(b, path);
+        using (var pen = new Pen(PillButton.Mix(Color.FromArgb(44, 44, 50), Ui.Violet, _focus), Dpi.F(1 + _focus * 0.5f))) g.DrawPath(pen, path);
+        int ip = Dpi.S(15);
+        g.DrawImage(UiIcons.Get("search", ip, PillButton.Mix(Ui.Dim, Ui.Text, _focus)), Dpi.S(11), (Height - ip) / 2);
+    }
+}
+
+/// <summary>A search result: the setting's name and the page it lives on.</summary>
+internal sealed class SearchHit : Control
+{
+    private readonly string _page, _icon;
+    private float _hover;
+
+    public SearchHit(string title, string page, string icon)
+    {
+        Text = title; _page = page; _icon = icon;
+        Cursor = Cursors.Hand;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+        BackColor = Ui.Bg;
+    }
+
+    private void Animate() => UiAnim.Run(() =>
+    {
+        bool inside = Visible && ClientRectangle.Contains(PointToClient(Cursor.Position));
+        bool m = UiAnim.Ease(ref _hover, inside ? 1 : 0, 16);
+        Invalidate();
+        return m;
+    });
+
+    protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); Animate(); }
+    protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); Animate(); }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.Clear(Ui.Bg);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var r = new RectangleF(0.5f, 0.5f, Width - 1, Height - 1);
+        using var path = Ui.Round(r, Dpi.F(14));
+        using (var b = new SolidBrush(PillButton.Mix(Ui.Card, Color.FromArgb(42, 42, 48), _hover))) g.FillPath(b, path);
+        using (var pen = new Pen(Color.FromArgb(30 + (int)(40 * _hover), 255, 255, 255))) g.DrawPath(pen, path);
+        int ip = Dpi.S(17);
+        g.DrawImage(UiIcons.Get(_icon, ip, PillButton.Mix(Ui.Dim, Ui.Violet, _hover)), Dpi.S(18), (Height - ip) / 2);
+        using var tf = Ui.Font(9.75f, FontStyle.Bold);
+        TextRenderer.DrawText(g, Text, tf, new Rectangle(Dpi.S(48), 0, Width - Dpi.S(200), Height), Ui.Text, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+        using var pf = Ui.Font(8.75f);
+        TextRenderer.DrawText(g, _page + "  ›", pf, new Rectangle(0, 0, Width - Dpi.S(20), Height), Ui.Dim, TextFormatFlags.VerticalCenter | TextFormatFlags.Right | TextFormatFlags.NoPadding);
     }
 }
 
@@ -424,11 +999,4 @@ internal static class StartupRegistrar
         }
         catch { /* non-fatal */ }
     }
-}
-
-/// <summary>A scrolling panel that stays where you left it. WinForms scrolls a panel to bring the focused control
-/// into view, so clicking back into the window (or on a card) used to jump the list to the top.</summary>
-internal sealed class SteadyScroll : Panel
-{
-    protected override Point ScrollToControl(Control activeControl) => DisplayRectangle.Location;
 }

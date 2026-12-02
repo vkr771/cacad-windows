@@ -34,18 +34,21 @@ public static partial class CatArt
         var shade = Light(hair) ? Mix(hair, new SKColor(150, 170, 230), 0.22f) : Mix(hair, SKColors.Black, 0.28f);
         var edge = Light(hair) ? Mix(hair, SKColors.Black, 0.35f) : _sk.Rim;   // a lit edge keeps dark hair visible
 
+        _eyeL = EyeL; _eyeR = EyeR; _eyeY = EyeY;
+        SmoothOutfitBack(c, a, t);
         if (pose.Worn is "headphones" or "headset") Band(c, a);
         BackHair(c, hair, shade, edge, a, t);
         // The face: round, no chin point, a soft outline.
         var faceR = SKRect.Create(2.4f, 1.6f, 11.2f, 10.0f);
         using (var p = Fill(Skin, a)) c.DrawOval(faceR, p);
         using (var p = Line(Mix(Skin, new SKColor(170, 100, 90), 0.5f), a, 0.22f)) c.DrawOval(faceR, p);
+        SmoothOutfitMid(c, a);
         Expression(c, face, a, t);
         Bangs(c, hair, shade, edge, a);
         Accessory(c, a, t);
         if (face is CatFace.Determined or CatFace.Grumpy) Brows(c, face, a);
         Worn(c, pose.Worn, a, t);
-        if (HatId != null && pose.Worn is not ("hardhat" or "partyhat")) GirlHat(c, HatId, a, t);
+        SmoothOutfitFront(c, pose, a, t);
         c.Restore();
     }
 
@@ -193,7 +196,7 @@ public static partial class CatArt
                 break;
             case "kuri": // a beret (unless she has a hat on) and a little horseshoe clip
             {
-                if (HatId == null)
+                if (_outfit == null || !Outfits.First(o => o.Id == _outfit).Hat)
                 {
                     c.Save();
                     c.RotateDegrees(-8, 8, 0);

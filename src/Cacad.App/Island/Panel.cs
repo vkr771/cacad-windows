@@ -1,4 +1,4 @@
-using SkiaSharp;
+﻿using SkiaSharp;
 
 namespace Cacad;
 
@@ -88,6 +88,8 @@ public abstract class IslandPanel
     public virtual void Hidden() { }
     /// <summary>Files dropped on the island while this panel shows (default: ignored).</summary>
     public virtual bool Drop(string[] files) => false;
+    /// <summary>Files are being dragged over the island at this point (card DIPs), or null when the drag ends.</summary>
+    public virtual void DragOver(SKPoint? p) { }
 
     /// <summary>Eased hover amount (0..1) for a keyed control.</summary>
     protected float Hov(Frame f, string key, bool on)

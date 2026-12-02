@@ -13,7 +13,8 @@ namespace Cacad;
 public sealed class LyricsService
 {
     public sealed record Line(double At, string Text);
-    public sealed record Song(string Key, IReadOnlyList<Line> Lines);
+    /// <summary><paramref name="Length"/>: the song's length in seconds from the database (0: unknown).</summary>
+    public sealed record Song(string Key, IReadOnlyList<Line> Lines, double Length = 0);
 
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(8) };
     static LyricsService() => Http.DefaultRequestHeaders.UserAgent.ParseAdd("cacad/1.4 (Windows desktop app)");
@@ -150,9 +151,17 @@ public sealed class LyricsService
         catch { }
     }
 
-    private static string? Synced(JsonElement e) =>
-        e.ValueKind == JsonValueKind.Object && e.TryGetProperty("syncedLyrics", out var s) && s.ValueKind == JsonValueKind.String
-        && s.GetString() is { Length: > 0 } text ? text : null;
+    /// <summary>The synced lyrics of a result, with its length as an LRC "[length: mm:ss]" tag in front (kept in the
+    /// cache, for players that don't report a length).</summary>
+    private static string? Synced(JsonElement e)
+    {
+        if (e.ValueKind != JsonValueKind.Object || !e.TryGetProperty("syncedLyrics", out var s) || s.ValueKind != JsonValueKind.String
+            || s.GetString() is not { Length: > 0 } text) return null;
+        double d = e.TryGetProperty("duration", out var dd) && dd.ValueKind == JsonValueKind.Number ? dd.GetDouble() : 0;
+        return d > 0 ? string.Create(CultureInfo.InvariantCulture, $"[length: {(int)d / 60:00}:{d % 60:00.00}]\n{text}") : text;
+    }
+
+    private static readonly Regex LengthTag = new(@"\[length:\s*(\d+):(\d+(?:\.\d+)?)\]", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex Stamp = new(@"\[(\d+):(\d+(?:\.\d+)?)\]", RegexOptions.Compiled);
 
@@ -169,7 +178,9 @@ public sealed class LyricsService
                 lines.Add(new Line(int.Parse(m.Groups[1].Value) * 60 + double.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture), text));
         }
         lines.Sort((x, y) => x.At.CompareTo(y.At));
-        return lines.Any(l => l.Text.Length > 0) ? new Song(key, lines) : null;
+        var len = LengthTag.Match(lrc);
+        double length = len.Success ? int.Parse(len.Groups[1].Value) * 60 + double.Parse(len.Groups[2].Value, CultureInfo.InvariantCulture) : 0;
+        return lines.Any(l => l.Text.Length > 0) ? new Song(key, lines, length) : null;
     }
 
     // ---------- tidying what players report ----------

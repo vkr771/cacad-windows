@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 using SkiaSharp;
 
 namespace Cacad;
@@ -290,7 +290,7 @@ public sealed partial class IslandWindow
             _catPatch = RectangleF.FromLTRB(MathF.Floor((BoxW / 2 + x - 6) * _scale), MathF.Floor(IslandTop * _scale),
                 MathF.Ceiling((BoxW / 2 + x - 6 + patchW) * _scale), MathF.Ceiling((IslandTop + h) * _scale));
             CatArt.Draw(c, Companion.Pose, x + CatArt.Whisker * CatPx, (h - 11 * CatPx) / 2 + 2, CatPx, pillA,
-                Companion.Time, Companion.Beat, Companion.Pop, Companion.Blink, Companion.EarTwitch, Settings.CompanionSpecies, Settings.CompanionSkin, Settings.CompanionStyle);
+                Companion.Time, Companion.Beat, Companion.Pop, Companion.Blink, Companion.EarTwitch, Settings.CompanionSpecies, Settings.CompanionSkin, Settings.CompanionStyle, Companion.Pet.OutfitId);
         }
         if (openA > 0.001f)
         {
@@ -313,7 +313,7 @@ public sealed partial class IslandWindow
                 // In the card the cat sits in the top-left corner, where you can pet it (hover) and poke it (click).
                 bool over = f.Pointer is { } pp && CatCardRect.Contains(pp);
                 Companion.Hover(over);
-                CatArt.Draw(c, Companion.Pose, CatCardRect.Left + 4, CatCardRect.Top + 6, CatPx, openA, Companion.Time, Companion.Beat, Companion.Pop, Companion.Blink, Companion.EarTwitch, Settings.CompanionSpecies, Settings.CompanionSkin, Settings.CompanionStyle);
+                CatArt.Draw(c, Companion.Pose, CatCardRect.Left + 4, CatCardRect.Top + 6, CatPx, openA, Companion.Time, Companion.Beat, Companion.Pop, Companion.Blink, Companion.EarTwitch, Settings.CompanionSpecies, Settings.CompanionSkin, Settings.CompanionStyle, Companion.Pet.OutfitId);
             }
             if (contentA > 0.001f) _shown.Draw(f);
             c.Restore();
@@ -398,6 +398,8 @@ public sealed partial class IslandWindow
 
     /// <summary>Playing music shows its cover and a visualizer; otherwise the clock. The two crossfade
     /// (<see cref="_musicK"/>), so a pause or a new track does not snap.</summary>
+    private readonly CoverMotion _pillCover = new();
+
     private void DrawCompact(SKCanvas c, float a, float w, float h)
     {
         float L = -w / 2, cy = h / 2, right = w / 2 - 10;
@@ -405,7 +407,7 @@ public sealed partial class IslandWindow
         if (ma > 0.003f)
         {
             var cover = SKRect.Create(L + 6, cy - 12, 24, 24);
-            if (Media.Art != null) G.ImageCover(c, Media.Art.Image, cover, ma, 6);
+            if (Media.Art != null) _pillCover.Draw(c, Media.Art.Image, cover, 6, ma, Settings.CoverMotion, _t, Media.IsPlaying ? 1 : 0, Loopback.Level(0));
             else
             {
                 G.Fill(c, cover, 6, G.White(0.12f * ma));

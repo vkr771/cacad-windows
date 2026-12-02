@@ -28,7 +28,7 @@ public sealed class Companion : IDisposable
         NetworkChange.NetworkAvailabilityChanged += (_, _) => _onlineDirty = true;
         NetworkChange.NetworkAddressChanged += (_, _) => _onlineDirty = true;
         if (Environment.GetEnvironmentVariable("CACAD_CATSHEET") is { Length: > 0 } sheet)
-            try { if (Path.GetFileName(sheet).StartsWith("showcase-")) Showcase(sheet); else if (Path.GetFileName(sheet).StartsWith("style-")) RenderStyle(sheet); else if (sheet.Contains("surfaces")) SurfaceSheet(sheet); else if (sheet.Contains("bars")) BarSheet(sheet); else if (sheet.Contains("clocks")) ClockSheet(sheet); else if (sheet.Contains("lyrics")) LyricsSheet(sheet); else if (sheet.Contains("girls")) RenderGirls(sheet); else if (sheet.Contains("zoo")) RenderZoo(sheet); else RenderSheet(sheet); }
+            try { if (Path.GetFileName(sheet).StartsWith("showcase-")) Showcase(sheet); else if (Path.GetFileName(sheet).StartsWith("style-")) RenderStyle(sheet); else if (sheet.Contains("surfaces")) SurfaceSheet(sheet); else if (sheet.Contains("bars")) BarSheet(sheet); else if (sheet.Contains("clocks")) ClockSheet(sheet); else if (sheet.Contains("lyrics")) LyricsSheet(sheet); else if (sheet.Contains("girls")) RenderGirls(sheet); else if (sheet.Contains("zoo")) RenderZoo(sheet); else if (sheet.Contains("outfits")) CatArt.RenderOutfits(sheet); else RenderSheet(sheet); }
             catch (Exception ex) { try { File.AppendAllText(Path.Combine(SettingsStore.DataDir, "crash.log"), $"==== cat sheet\r\n{ex}\r\n\r\n"); } catch { } }
         _w.Clipboard.Changed += OnClipboard;
         if (S.CompanionTyping) StartKeyboard();
@@ -396,7 +396,6 @@ public sealed class Companion : IDisposable
             ? Math.Clamp(Math.Max(_w.Loopback.Level(1), _w.Loopback.Level(2)) * 1.25f - 0.15f, 0, 1)
             : 0.5f + 0.5f * MathF.Sin((float)t * 7.3f) * MathF.Sin((float)t * 2.1f + 1);
         CatArt.SingOpen += (voice - CatArt.SingOpen) * 0.45f;
-        CatArt.HatId = Pet.HatId;
         string want = _event ?? _mood;
         if (want != _shown)
         {
