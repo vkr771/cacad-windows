@@ -54,19 +54,25 @@
 
 <p align="center"><img src="docs/images/companions.png" alt="Companions in five art styles, and their reactions" width="100%"></p>
 
-A little friend lives on the island and reacts to what you're doing: it puts on headphones and sings along to lyrics, opens a laptop when you code, waves at AI apps, watches the charts in trading apps, holds an umbrella when it's raining outside, yawns late at night and covers its ears when music is too loud.
+A little friend lives on the island and reacts to what you're doing: it puts on headphones and sings along to lyrics, opens a laptop when you code, picks up a quill in Word and a sheet in Excel, waves at AI apps, watches the charts in trading apps, holds an umbrella when it's raining outside, yawns late at night and covers its ears when music is too loud.
 
 - **13 companions:** seven animals and six anime girls, all original designs.
 - **5 art styles:** pixel, anime, toon, cute and sketch. Every companion has every style, and every reaction.
 - **10 coats** and **22 outfits** (cowboy, pirate, astronaut, ninja, viking, superhero, bumblebee, pumpkin…) that unlock as it levels up. Feed it by finishing focus sessions, timers and to-dos.
+- **On your taskbar:** click it three times and it jumps down and walks along the taskbar in its outfit.
 
 ## Surfaces and clock faces
 
 <p align="center"><img src="docs/images/surfaces.png" alt="Surfaces" width="100%"></p>
 
-Black, Graphite, three kinds of glass (Frosted, Liquid and Prism) that refract what's behind the island, a Custom surface from your own image or colours, and drawn surfaces: Aurora, Nebula, Ocean, Sunset, Ember, Obsidian, Rosé, Lavender, Sakura and Manga. **Album** paints the island from the cover of the song playing.
+Black, Graphite, three kinds of glass (Frosted, Liquid and Prism) that refract what's behind the island, a Custom surface from your own image or colours, and drawn surfaces: Aurora, Nebula, Ocean, Sunset, Ember, Obsidian, Rosé, Lavender, Sakura, Manga and ASCII, a live field of characters in black and white. **Album** paints the island from the cover of the song playing.
 
 <p align="center"><img src="docs/images/clocks.png" alt="Clock faces" width="100%"></p>
+
+## Taskbar and cursors
+
+- **cacad's own taskbar** in several types, with glass and your pinned apps. Turn it off and the plain Windows taskbar comes straight back.
+- **Cursor skins:** Soft, Sharp, Neon, Chrome, Puffy, Bolt, Thorn and Sword, each with a matching link hand and busy ring, in any size. Your own cursors come back when cacad closes.
 
 ## Light on your PC
 
