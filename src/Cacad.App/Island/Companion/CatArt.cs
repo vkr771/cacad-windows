@@ -315,6 +315,13 @@ public static partial class CatArt
         ["chart"] = new[] { "....GGG", ".....GG", "G...G.G", "GG.G...", ".GG....", "..G....", "sssssss" },
         ["mic"] = new[] { ".ss.", "sdds", "sdds", ".ss.", "..g.", "..g.", "..g.", "..g." },
         ["fan"] = new[] { "..s..", "..s..", "sssss", "..s..", "..s.." },
+        // Office: a page of writing, a feather quill, a spreadsheet, slides on an easel, a letter, a notebook.
+        ["page"] = new[] { "bbbbbbb", "bwwwwwb", "bwddddb", "bwwwwwb", "bwdddwb", "bwwwwwb", "bwddddb", "bwwwwwb", "bbbbbbb" },
+        ["quill"] = new[] { "....ww", "...www", "..www.", ".www..", ".ww...", "d.....", "d....." },
+        ["sheet"] = new[] { "GGGGGGG", "GwGwGwG", "GGGGGGG", "GwGwGwG", "GGGGGGG", "GwGwGwG", "GGGGGGG" },
+        ["slides"] = new[] { "ooooooooo", "owwwwwwwo", "owrrwwGwo", "owrrwGGwo", "owwwwwwwo", "ooooooooo", "..n...n..", ".n.....n." },
+        ["envelope"] = new[] { "ssssssss", "sbwwwwbs", "swbwwbws", "swwbbwws", "swwwwwws", "ssssssss" },
+        ["notebook"] = new[] { "vvvvvv", "vwwwwv", "vwddwv", "vwwwwv", "vwddwv", "vwwwwv", "vvvvvv" },
     };
 
     /// <summary>How open the mouth is while singing, 0..1 (set each frame by the companion from the voice in the
@@ -718,6 +725,7 @@ public static partial class CatArt
             if (part == "fan") { DrawFan(c, x + ox * px, y + 3 * px, px, a, t); ox += 6; continue; }
             if (part == "docs") { DrawJuggle(c, x + ox * px, y, px, a, t); ox += 8; continue; }
             if (part == "paw" ) top -= MathF.Abs(MathF.Sin((float)t * 6)) * 2 * px;
+            if (part == "quill") top -= MathF.Abs(MathF.Sin((float)t * 5)) * 1.2f * px;   // scribbling
             using var p = new SKPaint();
             for (int r = 0; r < h; r++)
                 for (int i = 0; i < art[r].Length; i++)

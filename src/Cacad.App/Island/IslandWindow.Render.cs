@@ -289,6 +289,8 @@ public sealed partial class IslandWindow
             float patchW = CatArt.Measure(Companion.Pose, CatPx) + 14;
             _catPatch = RectangleF.FromLTRB(MathF.Floor((BoxW / 2 + x - 6) * _scale), MathF.Floor(IslandTop * _scale),
                 MathF.Ceiling((BoxW / 2 + x - 6 + patchW) * _scale), MathF.Ceiling((IslandTop + h) * _scale));
+            _catPill = SKRect.Create(x - 4, 0, patchW, h);
+            _catPillAt = new SKPoint(x + CatArt.Whisker * CatPx, (h - 11 * CatPx) / 2 + 2);
             CatArt.Draw(c, Companion.Pose, x + CatArt.Whisker * CatPx, (h - 11 * CatPx) / 2 + 2, CatPx, pillA,
                 Companion.Time, Companion.Beat, Companion.Pop, Companion.Blink, Companion.EarTwitch, Settings.CompanionSpecies, Settings.CompanionSkin, Settings.CompanionStyle, Companion.Pet.OutfitId);
         }
@@ -308,7 +310,7 @@ public sealed partial class IslandWindow
             _shown.DrawBackground(f);
             Ambient.Draw(c, _theme, openA, CardW, h, _t);
             DrawTabs(c, openA, f.Pointer);
-            if (Settings.Companion && Companion != null)
+            if (CatHere)
             {
                 // In the card the cat sits in the top-left corner, where you can pet it (hover) and poke it (click).
                 bool over = f.Pointer is { } pp && CatCardRect.Contains(pp);

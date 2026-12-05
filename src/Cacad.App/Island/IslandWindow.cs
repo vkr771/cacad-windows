@@ -74,12 +74,16 @@ public sealed partial class IslandWindow : Form, IIslandHost
 
     /// <summary>The room the cat's current pose takes (DIPs), plus a small gap; it follows the pose, so a cat with a
     /// prop beside it gets a little more.</summary>
-    private float CatSlot => Settings.Companion && Companion != null ? CatArt.Measure(Companion.Pose, CatPx) + 6 : 0;
+    private float CatSlot => Settings.Companion && Companion != null && !Companion.OnBar ? CatArt.Measure(Companion.Pose, CatPx) + 6 : 0;
+    private bool CatHere => Settings.Companion && Companion != null && !Companion.OnBar;
 
     /// <summary>The pill shows the clock (not music): the cat then sits right beside the time.</summary>
     private bool PillShowsClock => !(Media.HasSession && Media.IsPlaying);
     /// <summary>The sound the PC is playing, as four frequency bands, for the pill's visualizer.</summary>
     public AudioLoopback Loopback { get; } = new();
+    public CacadDock? Dock { get; private set; }
+    public TaskbarStyler? Taskbar { get; private set; }
+    public Theme CurrentTheme => _theme;
 
     public IslandWindow(SettingsStore settings)
     {
@@ -128,7 +132,7 @@ public sealed partial class IslandWindow : Form, IIslandHost
         Size = new Size(40, 40);
 
         // A tappable toast holds the pill closed: hovering it to tap must not open the card.
-        _enter.Tick += (_, _) => { _enter.Stop(); if (_pointer != null && _mode != Mode.Card && !(_mode == Mode.Toast && _toastAction != null) && !ActivityTakesClicks) OpenFromPill(); };
+        _enter.Tick += (_, _) => { _enter.Stop(); if (_pointer is { } at && !PokingCat(at) && _mode != Mode.Card && !(_mode == Mode.Toast && _toastAction != null) && !ActivityTakesClicks) OpenFromPill(); };
         WireGestures();
         _leave.Tick += (_, _) => { _leave.Stop(); MaybeClose(); };
         _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); _toastAction = null; if (_mode == Mode.Toast) SetMode(Mode.Pill); };
@@ -201,6 +205,53 @@ public sealed partial class IslandWindow : Form, IIslandHost
     private SKPoint ToIsland(Point client) => new(client.X / _scale - BoxW / 2, client.Y / _scale - IslandTop);
     private SKPoint ToCard(SKPoint p) => new(p.X + CardW / 2, p.Y);
 
+    // ---------- the companion on the taskbar ----------
+
+    private BarPet? _barPet;
+    private SKRect _catPill;               // where the cat sits in the pill (island coordinates)
+    private SKPoint _catPillAt;            // its head's top-left there
+    private long _catPokedAt = -10_000;    // when the cat in the pill was last poked (ms)
+
+    /// <summary>The pointer is on the cat in the pill just after poking it: hovering doesn't open the card then, or
+    /// the card would open under the next poke and carry the cat off to its corner.</summary>
+    private bool PokingCat(SKPoint p) => CatHere && _catPill.Contains(p) && Environment.TickCount64 - _catPokedAt < 1500;
+
+    /// <summary>The cat's head (top-left) on screen, in the card's corner or in the pill.</summary>
+    private PointF CatScreen(bool card)
+    {
+        SKPoint at = card ? new SKPoint(-CardW / 2 + CatCardRect.Left + 4, CatCardRect.Top + 6) : _catPillAt;
+        return new PointF(Left + (BoxW / 2 + at.X) * _scale, Top + (IslandTop + at.Y) * _scale);
+    }
+
+    /// <summary>Three quick clicks: the companion jumps off the notch and falls down to the taskbar.</summary>
+    private void DropCat(PointF from)
+    {
+        if (_barPet != null) return;
+        Settings.CompanionOnBar = true;
+        Settings.Save();
+        if (_mode == Mode.Card) Collapse();
+        _barPet = new BarPet(this, from, CatPx * _scale);
+        Invalidate();
+    }
+
+    /// <summary>Three quick clicks on the taskbar: it jumps back up into the notch.</summary>
+    public void CatHome()
+    {
+        _barPet = null;
+        Settings.CompanionOnBar = false;
+        Settings.Save();
+        Companion?.Pulse("hi");
+        Invalidate();
+    }
+
+    /// <summary>Starts (or stops) the taskbar cat to match the settings: it stays down there across restarts.</summary>
+    private void SyncBarPet()
+    {
+        bool want = Settings.Companion && Settings.CompanionOnBar && Companion != null;
+        if (want && _barPet == null) _barPet = new BarPet(this, null, CatPx * _scale);
+        else if (!want && _barPet != null) { _barPet.Dispose(); _barPet = null; }
+    }
+
     private bool InsideIsland(SKPoint p)
     {
         float extra = _notch.Value > 50 ? Flare : 0;
@@ -223,6 +274,10 @@ public sealed partial class IslandWindow : Form, IIslandHost
         UpdateGlassTimer();
         LayoutWindow();
         RegisterHotkeys();
+        Taskbar?.Apply();
+        Dock?.Apply();
+        CursorSkins.Apply(Settings.CursorSkin, Settings.CursorSize);
+        SyncBarPet();
     }
 
     // ---------- modes ----------
@@ -383,6 +438,10 @@ public sealed partial class IslandWindow : Form, IIslandHost
         Peeks = new SystemPeeks(this);
         WatchForeground();
         Companion = new Companion(this);
+        Taskbar = new TaskbarStyler(this);
+        Dock = new CacadDock(this);
+        BeginInvoke(SyncBarPet);
+        BeginInvoke(() => CursorSkins.Apply(Settings.CursorSkin, Settings.CursorSize));
         Visualizers.Live = band => Settings.RealVisualizer && Loopback.Fresh ? Loopback.Level(band) : null;
         LayoutWindow();
         RegisterHotkeys();
@@ -405,6 +464,9 @@ public sealed partial class IslandWindow : Form, IIslandHost
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
+        try { _barPet?.Dispose(); _barPet = null; } catch { }
+        try { Dock?.Dispose(); } catch { }
+        try { Taskbar?.Dispose(); } catch { }
         Native.UnregisterHotKey(Handle, Native.HOTKEY_TOGGLE);
         Native.UnregisterHotKey(Handle, Native.HOTKEY_SETTINGS);
         Native.UnregisterHotKey(Handle, Native.HOTKEY_MIC);
@@ -460,7 +522,8 @@ public sealed partial class IslandWindow : Form, IIslandHost
         Companion?.Poll();
         // The real-sound visualizer listens only while the pill shows it.
         // (and on the card while the cover dances to the beat)
-        bool listen = Media.IsPlaying && !Hidden && (Settings.RealVisualizer && _mode != Mode.Card || Settings.CoverMotion == "beat" && _shown is MusicPanel);
+        bool listen = Media.IsPlaying && (!Hidden && (Settings.RealVisualizer && _mode != Mode.Card || Settings.CoverMotion == "beat" && _shown is MusicPanel)
+            || Settings.TaskbarPulse && Settings.TaskbarStyle != "default");
         if (listen) Loopback.Start(); else Loopback.Stop();
         int minute = DateTime.Now.Minute;
         if (minute != _lastMinute) { _lastMinute = minute; Invalidate(); }
@@ -658,7 +721,7 @@ public sealed partial class IslandWindow : Form, IIslandHost
         if (inside)
         {
             _leave.Stop();
-            if (_mode != Mode.Card && !_enter.Enabled)
+            if (_mode != Mode.Card && !_enter.Enabled && !PokingCat(p))
             {
                 _enter.Interval = Math.Max(1, Settings.OpenDelayMs);
                 _enter.Start();
@@ -736,6 +799,15 @@ public sealed partial class IslandWindow : Form, IIslandHost
                 return;
             }
             if (ActivityTakesClicks && CurrentActivity?.Click is { } tap) { tap(); Invalidate(); return; }
+            // Clicking the cat in the pill pokes it (three quick ones and it jumps down to the taskbar).
+            if (CatHere && e.Button == MouseButtons.Left && _catPill.Contains(p))
+            {
+                _enter.Stop();
+                _catPokedAt = Environment.TickCount64;
+                if (Companion!.Poke()) DropCat(CatScreen(card: false));
+                Invalidate();
+                return;
+            }
             _enter.Stop();
             OpenFromPill();
             return;
@@ -745,7 +817,12 @@ public sealed partial class IslandWindow : Form, IIslandHost
         if (_longPressFired) { _longPressFired = false; return; }   // the hold already muted the mic
 
         // Poke the cat in the card's corner.
-        if (Settings.Companion && CatCardRect.Contains(ToCard(p))) { Companion?.Poke(); Invalidate(); return; }
+        if (CatHere && CatCardRect.Contains(ToCard(p)))
+        {
+            if (Companion!.Poke()) DropCat(CatScreen(card: true));
+            Invalidate();
+            return;
+        }
 
         var tab = HitTab(p);
         if (tab == "gear") { Collapse(); SettingsForm.Instance?.ShowAndFocus(); return; }

@@ -159,6 +159,19 @@ half4 main(float2 p) {
         return true;
     }
 
+    /// <summary>The lens for one shape, uncached (cacad's taskbar keeps its own cache, so it and the island don't
+    /// throw each other's out). Returns the image and the device-pixel area to draw it in.</summary>
+    public static SKImage? Lens(Look look, SKImage heavy, SKImage soft, int version, SKRect r, float radius, float scale, float windowW, float windowH, out SKRect area)
+    {
+        area = SKRect.Create(r.Left - 2, r.Top - 2, r.Width + 4, r.Height + 4);
+        var effect = Effect();
+        if (effect == null) return null;
+        float luma = Brightness(heavy, r, windowW, windowH, version);
+        const float target = 0.34f;
+        float dim = Math.Clamp(luma > target ? 1 - target / luma : 0, 0, 0.7f);
+        return Render(effect, look, heavy, soft, r, area, radius, false, dim, scale, windowW, windowH, 2);
+    }
+
     private static (int version, int x, int y, int w, int h) _lumaKey;
     private static float _luma;
 

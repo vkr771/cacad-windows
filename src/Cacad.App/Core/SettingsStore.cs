@@ -97,7 +97,30 @@ public sealed class SettingsStore
     public string PetHat { get; set; } = "";
     public string CompanionSpecies { get; set; } = "cat";     // which companion lives on the island
     public string CompanionSkin { get; set; } = "natural";    // its coat
-    public string CompanionOutfit { get; set; } = "none";     // a costume over the coat (cowboy, pirate…)
+    public string CompanionOutfit { get; set; } = "none";
+    public bool CompanionOnBar { get; set; }
+    public string CursorSkin { get; set; } = "";              // "" (Windows' own) | soft | sharp | neon | sword, see CursorSkins
+    public int CursorSize { get; set; } = 100;                // percent of the normal pointer size                  // it jumped down to the taskbar (3 quick clicks), see BarPet
+    // Taskbar studio (see TaskbarStyler)
+    public string TaskbarStyle { get; set; } = "default";     // default | clear | blur | acrylic | color | frosted | liquid | prism
+    public string TaskbarColor { get; set; } = "custom";      // custom | theme | album | aurora
+    public string TaskbarTint { get; set; } = "#7C5CFF";
+    public int TaskbarTintPct { get; set; } = 35;
+    public bool TaskbarPulse { get; set; }
+    public bool TaskbarSolidMaximized { get; set; } = true;
+    public string TaskbarShape { get; set; } = "full";        // full | rounded | floating | dock | bubbles
+    public bool TaskbarCenter { get; set; }
+    public string TaskbarEase { get; set; } = "bouncy";      // smooth | snappy | bouncy | elastic
+    public List<string> TaskbarHidden { get; set; } = new();
+    // cacad's own taskbar (see CacadDock)
+    public bool TaskbarDock { get; set; }
+    public int DockIconSize { get; set; } = 30;               // DIPs (Windows draws 24)
+    public string DockType { get; set; } = "bubbles";         // bubbles | mac | capsule | ghost | side | liquid | arc | orb | command
+    public string DockHover { get; set; } = "flow";           // flow | jelly
+    public bool DockPeek { get; set; }                        // hides itself until the cursor reaches the bottom
+    public List<string>? DockPins { get; set; }               // null: take the Windows taskbar's pins the first time
+    public int DockPid { get; set; }                          // the cacad that has the Windows taskbar hidden right now
+    public int DockSavedState { get; set; } = -1;             // the Windows taskbar's own auto-hide setting, to give back // taskbar pieces Bubbles hid, so they come back even after a crash
     public string CompanionStyle { get; set; } = "pixel";     // its art style: pixel, toon, cute, real, sketch
     public string Updates { get; set; } = "auto";            // auto | notify | off (GitHub Releases)
     public bool CompanionTyping { get; set; } = true;          // count key presses (typing reactions, "meow")

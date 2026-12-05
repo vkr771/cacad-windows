@@ -37,6 +37,11 @@ public sealed class GlassBackdrop : IDisposable
 
     public GlassBackdrop(Action onReady) => _onReady = onReady;
 
+    /// <summary>What is behind the window's own pixels, when it can be known some other way: cacad's taskbar is an
+    /// app bar, so behind it is the desktop, and its wallpaper fills in under the bubbles. Gets the window's bounds
+    /// on screen and returns a picture that size (or null). Called on the worker.</summary>
+    public Func<Rectangle, SKBitmap?>? Behind { get; set; }
+
     private static readonly string? TestPath = Environment.GetEnvironmentVariable("CACAD_GLASS_TEST");
     private static Image? _testImage;
     private static DateTime _testStamp;
@@ -179,6 +184,21 @@ public sealed class GlassBackdrop : IDisposable
             //    stale (the pill's middle once showed the previous wallpaper, black). Carry the nearest valid pixel
             //    below up into it, column by column; the blur turns that into a smooth, current guess.
             const int freshSeconds = 45;
+            using var behind = Behind?.Invoke(win);
+            if (behind != null && behind.Width == w && behind.Height == h)
+            {
+                byte* b = (byte*)behind.GetPixels();
+                for (int row = 0; row < shot.Height; row++)
+                {
+                    int y = row + offY;
+                    for (int col = 0; col < shot.Width; col++)
+                    {
+                        int i = y * w + col + offX;
+                        if (alpha[i] > 8) ((uint*)raw)[i] = ((uint*)b)[i] | 0xFF000000u;
+                    }
+                }
+            }
+            else
             for (int col = 0; col < shot.Width; col++)
             {
                 int x = col + offX;

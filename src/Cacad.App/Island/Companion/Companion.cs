@@ -63,6 +63,17 @@ public sealed class Companion : IDisposable
         ["coding"] = ("work", new(CatFace.Happy, Side: "laptop", Particles: "sparkles")),
         ["typing"] = ("work", new(CatFace.Determined, Side: "keyboard", Motion: "type")),
         ["browsing"] = ("work", new(CatFace.Open, Side: "browser")),
+        // Office (Word, Excel, PowerPoint, Outlook, OneNote, and Docs, Sheets, Slides and Gmail in a browser tab)
+        ["writing"] = ("work", new(CatFace.Open, Worn: "glasses", Side: "page+quill")),
+        ["writefast"] = ("work", new(CatFace.Determined, Worn: "glasses", Side: "page+quill", Motion: "type", Particles: "sparkles")),
+        ["writehello"] = ("work", new(CatFace.Happy, Side: "quill", Bubble: "let's write!", Motion: "tilt")),
+        ["spreadsheet"] = ("work", new(CatFace.Determined, Worn: "glasses", Side: "sheet")),
+        ["sheethello"] = ("work", new(CatFace.Surprised, Side: "sheet", Bubble: "number crunch!", Particles: "sparkles")),
+        ["presenting"] = ("work", new(CatFace.Happy, Worn: "tie", Side: "slides")),
+        ["slidehello"] = ("work", new(CatFace.Happy, Worn: "tie", Side: "slides", Bubble: "next slide!", Motion: "jump")),
+        ["mail"] = ("work", new(CatFace.Open, Side: "envelope")),
+        ["mailhello"] = ("work", new(CatFace.Surprised, Side: "envelope", Bubble: "you've got mail", Motion: "tilt")),
+        ["notes"] = ("work", new(CatFace.Open, Worn: "glasses", Side: "notebook+quill")),
         ["gaming"] = ("work", new(CatFace.Determined, Side: "controller", Motion: "type")),
         ["call"] = ("work", new(CatFace.Open, Worn: "headset")),
         ["callmuted"] = ("work", new(CatFace.Wink, Worn: "pawmouth", Bubble: "muted")),
@@ -104,7 +115,7 @@ public sealed class Companion : IDisposable
     public static readonly (string id, string name, string about)[] Groups =
     {
         ("music", "Music", "headphones and beat-bobbing, song changes, paused, too loud, muted"),
-        ("work", "Work & apps", "coding, typing, reading, browsing, gaming, AI apps, trading, calls, meetings, videos, downloads, focus"),
+        ("work", "Work & apps", "coding, typing, reading, browsing, Office (Word, Excel, PowerPoint, Outlook, OneNote), gaming, AI apps, trading, calls, meetings, videos, downloads, focus"),
         ("system", "System", "low battery, offline, running hot, memory full, charging, download done"),
         ("time", "Time of day", "hello, morning, lunch, late night, weekends, your birthday, sleeping when you're away"),
         ("interact", "Petting", "pet it (hover in the card), poke it (click), it waves if you've been away"),
@@ -411,7 +422,7 @@ public sealed class Companion : IDisposable
     {
         ["hi"] = 3, ["morning"] = 4, ["songchange"] = 2, ["idea"] = 3, ["done"] = 3, ["gift"] = 3.5, ["flex"] = 3.5,
         ["screenshot"] = 2, ["juggle"] = 3, ["poked"] = 1.2, ["grumpy"] = 3, ["wave"] = 3.5, ["reach"] = 1.5,
-        ["aihello"] = 2.8, ["tradehello"] = 2.8, ["meow"] = 2.5, ["ping"] = 1.6, ["yawn"] = 2.5, ["coverears"] = 2.5, ["groom"] = 3, ["tilt"] = 3,
+        ["aihello"] = 2.8, ["tradehello"] = 2.8, ["writehello"] = 2.8, ["sheethello"] = 2.8, ["slidehello"] = 2.8, ["mailhello"] = 2.8, ["meow"] = 2.5, ["ping"] = 1.6, ["yawn"] = 2.5, ["coverears"] = 2.5, ["groom"] = 3, ["tilt"] = 3,
     };
 
     /// <summary>A short reaction (a gift when a download finishes, a checklist when something is done...).</summary>
@@ -438,13 +449,23 @@ public sealed class Companion : IDisposable
         _lastNoticed = Now;
     }
 
-    public void Poke()
+    private readonly List<double> _quick = new();
+
+    /// <summary>Whether the companion lives on the taskbar right now (it jumped down from the notch).</summary>
+    public bool OnBar => S.CompanionOnBar;
+
+    /// <summary>A poke. Returns true on the third quick one in a row: time to jump (down to the taskbar, or back up).</summary>
+    public bool Poke()
     {
         double t = Now;
+        _quick.RemoveAll(q => t - q > 1.1);
+        _quick.Add(t);
+        if (_quick.Count >= 3) { _quick.Clear(); _pokes.Clear(); return true; }
         _pokes.RemoveAll(p => t - p > 3);
         _pokes.Add(t);
         Pulse(_pokes.Count >= 5 ? "grumpy" : "poked");
         if (_pokes.Count >= 5) _pokes.Clear();
+        return false;
     }
 
     private double _lastNoticed;
@@ -516,6 +537,11 @@ public sealed class Companion : IDisposable
             ?? Try("popcorn", app.Kind == "video")
             ?? Try("trading", app.Kind == "trading")
             ?? Try("ai", app.Kind == "ai")
+            ?? Try(typingFast ? "writefast" : "writing", app.Kind == "word")
+            ?? Try("spreadsheet", app.Kind == "excel")
+            ?? Try("presenting", app.Kind == "slides")
+            ?? Try("mail", app.Kind == "mail")
+            ?? Try("notes", app.Kind == "notes")
             ?? Try("shush", media.IsPlaying && _muted)
             ?? Try("singing", _w.Singing)
             ?? Try("music", media.IsPlaying)
@@ -584,6 +610,9 @@ public sealed class Companion : IDisposable
             // Opening an AI app or a trading app: a quick hello first.
             if (_app.Kind != was && _app.Kind == "ai") Pulse("aihello");
             if (_app.Kind != was && _app.Kind == "trading") Pulse("tradehello");
+            // And opening Office: a hello to match.
+            if (_app.Kind != was && _app.Kind switch { "word" => "writehello", "excel" => "sheethello", "slides" => "slidehello", "mail" => "mailhello", _ => null } is { } hello)
+                Pulse(hello);
         }
         catch { }
     }
@@ -594,7 +623,7 @@ public sealed class Companion : IDisposable
         "studio64", "sublime_text", "notepad++", "cursor", "zed", "windowsterminal", "wt", "cmd", "powershell", "pwsh",
         "alacritty", "wezterm-gui", "eclipse", "fleet", "windsurf",
     };
-    private static readonly HashSet<string> Read = new() { "acrord32", "acrobat", "sumatrapdf", "foxitpdfreader", "foxitphantom", "winword", "kindle", "calibre", "okular", "drawboard pdf" };
+    private static readonly HashSet<string> Read = new() { "acrord32", "acrobat", "sumatrapdf", "foxitpdfreader", "foxitphantom", "kindle", "calibre", "okular", "drawboard pdf" };
     private static readonly HashSet<string> Browsers = new() { "chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc", "librewolf", "waterfox", "thorium", "zen" };
     private static readonly HashSet<string> Video = new() { "vlc", "mpc-hc64", "mpc-be64", "potplayermini64", "wmplayer", "video.ui", "microsoft.media.player", "mpv" };
     // AI assistants: desktop apps, and their sites in a browser tab (matched on the tab title).
@@ -604,6 +633,12 @@ public sealed class Companion : IDisposable
     // market sites in a browser tab.
     private static readonly HashSet<string> Trading = new() { "tradingview", "ctrader", "ninjatrader", "thinkorswim", "tws", "tradestation", "metastock", "amibroker", "sierrachart", "quantower", "metatrader", "binance", "bybit", "kite", "zerodha", "upstox", "angelone", "dhan", "fyers" };
     private static readonly string[] TradingSites = { "tradingview", "zerodha", "kite", "groww", "upstox", "angel one", "dhan", "fyers", "binance", "coinbase", "bybit", "robinhood", "webull", "etoro", "investing.com", "yahoo finance", "moneycontrol", "screener.in", "nseindia", "sensibull", "coinmarketcap", "forex factory" };
+    // Microsoft Office (and the new Outlook, olk), by process.
+    private static readonly Dictionary<string, string> Office = new()
+    {
+        ["winword"] = "word", ["excel"] = "excel", ["powerpnt"] = "slides", ["outlook"] = "mail", ["olk"] = "mail",
+        ["onenote"] = "notes", ["onenoteim"] = "notes", ["wordpad"] = "word",
+    };
     private static readonly HashSet<string> Meeting = new() { "teams", "ms-teams", "zoom", "webex", "ciscocollabhost", "skype" };
     private static readonly HashSet<string> Games = new()
     {
@@ -621,6 +656,7 @@ public sealed class Companion : IDisposable
         if (Meeting.Contains(name)) return "meeting";
         if (Trading.Contains(name) || (name is "terminal" or "terminal64" && !path.Contains("windowsapps")) || path.Contains("metatrader")) return "trading";
         if (Ai.Contains(name)) return "ai";
+        if (Office.TryGetValue(name, out var office)) return office;
         if (Code.Contains(name)) return "code";
         if (Read.Contains(name)) return "read";
         if (Video.Contains(name)) return "video";
@@ -632,6 +668,11 @@ public sealed class Companion : IDisposable
             if (tl.Contains(".pdf")) return "read";
             if (AiSites.Any(tl.Contains)) return "ai";
             if (TradingSites.Any(tl.Contains)) return "trading";
+            // Office on the web, and Google's: Docs, Sheets, Slides, mail.
+            if (tl.Contains("google docs") || tl.Contains(".docx") || tl.Contains("microsoft word")) return "word";
+            if (tl.Contains("google sheets") || tl.Contains(".xlsx") || tl.Contains("microsoft excel")) return "excel";
+            if (tl.Contains("google slides") || tl.Contains(".pptx") || tl.Contains("powerpoint")) return "slides";
+            if (tl.Contains("gmail") || tl.Contains("outlook") || tl.Contains("inbox")) return "mail";
             if (tl.Contains("github") || tl.Contains("stack overflow") || tl.Contains("codepen") || tl.Contains("replit")) return "code";
             return "browser";
         }

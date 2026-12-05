@@ -9,12 +9,12 @@ namespace Cacad;
 /// surface rather than on it. One instance per place holds that place's animation state.
 ///
 /// Pill coordinates: x = 0 at the centre, y from 0 to the pill's height. Card: draws inside the given box.</summary>
-public sealed class ClockFaces
+public sealed partial class ClockFaces
 {
     public static readonly (string id, string name)[] Styles =
     {
         ("sky", "Sky"), ("roll", "Roll"), ("editorial", "Editorial"), ("poster", "Poster"),
-        ("words", "Words"), ("dots", "Dots"), ("orbit", "Orbit"), ("dial", "Dial"), ("comic", "Comic"),
+        ("words", "Words"), ("dots", "Dots"), ("orbit", "Orbit"), ("dial", "Dial"), ("comic", "Comic"), ("ascii", "ASCII"),
     };
 
     /// <summary>Faces from earlier versions map to the nearest one here.</summary>
@@ -43,6 +43,7 @@ public sealed class ClockFaces
         "dots" => big ? 1 / 15.0 : double.MaxValue,
         "orbit" or "dial" => 1 / 20.0,
         "comic" => 1.0,
+        "ascii" => big ? 1 / 12.0 : 0.5,
         _ => double.MaxValue,
     };
 
@@ -187,6 +188,7 @@ public sealed class ClockFaces
                 G.Text(c, s, x + 2 * r + 9 * k, h / 2 + CapHeight(f) / 2, f, G.Paper(a));
                 return total;
             }
+            case "ascii": return AsciiPill(c, now, h, k, a, theme, h24);
             case "comic":
             {
                 using var f = Fonts.Comic(22 * k);
@@ -236,6 +238,7 @@ public sealed class ClockFaces
             case "dots": DotsCard(c, now, h24, box, a); break;
             case "orbit": OrbitCard(c, now, h24, box, a, theme); break;
             case "comic": ComicCard(c, now, h24, box, a, theme); break;
+            case "ascii": AsciiCard(c, now, h24, box, a, theme); break;
             default: DialCard(c, now, h24, box, a, theme); break;
         }
     }

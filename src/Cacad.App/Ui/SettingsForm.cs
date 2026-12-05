@@ -79,8 +79,8 @@ public sealed class SettingsForm : Form
         _search = searchBox.Box;
         _nav = new NavList(new[]
         {
-            ("look", "Look", "palette"), ("music", "Music", "music"), ("island", "Island", "sliders-horizontal"), ("live", "Live", "zap"),
-            ("companion", "Companion", "heart"), ("performance", "Performance", "gauge"), ("about", "About", "globe"),
+            ("look", "Look", "palette"), ("music", "Music", "music"), ("island", "Island", "sliders-horizontal"), ("taskbar", "Taskbar", "panel-bottom"), ("cursor", "Cursor", "mouse-pointer"),
+            ("live", "Live", "zap"), ("companion", "Companion", "heart"), ("performance", "Performance", "gauge"), ("about", "About", "globe"),
         });
         _nav.Bounds = new Rectangle(Dpi.S(8), Dpi.S(140), Dpi.S(SideW - 16), _nav.Height);
         _nav.Picked += i => { ClearSearch(); Show(_pages[i]); };
@@ -499,6 +499,7 @@ public sealed class SettingsForm : Form
             Picker(PreviewPicker.Kind.Clock, ClockFaces.Styles.Select(s => (s.id, s.name, (string?)null)), ClockFaces.Normalize(_s.PillClockStyle), () => _s.ThemeId, v => _s.PillClockStyle = v), below: true);
         Row("24-hour clock", "", Switch(_s.Clock24h, v => _s.Clock24h = v));
 
+
         // ===== Music =====
         NewPage("music", "Music", "music", "What the island does while something plays: the cover, the card behind it, lyrics and the visualizer.");
         NewGroup("Card");
@@ -543,6 +544,49 @@ public sealed class SettingsForm : Form
         Row("Show or hide the island", "", Keys("Ctrl + Alt + N"));
         Row("Open settings", "", Keys("Ctrl + Alt + S"));
         Row("Mute microphone", "", Keys("Ctrl + Alt + M"));
+
+        // ===== Taskbar =====
+        NewPage("taskbar", "Taskbar", "panel-bottom", "cacad's own taskbar: its type, its glass and your apps on it. Turn it off and the plain Windows taskbar comes straight back.");
+        bool w11 = TaskbarStyler.Windows11;
+        if (TaskbarStyler.Rivals() is { Length: > 0 } rivals)
+        {
+            NewGroup("Heads up");
+            Row($"{string.Join(" and ", rivals)} {(rivals.Length > 1 ? "are" : "is")} running",
+                "They change the same taskbar, so the two would fight over it. Close them (and take them out of startup) while you use this: cacad does what they do.",
+                new Label { Width = 1, Height = 1, BackColor = Color.Transparent });
+        }
+        NewGroup("cacad taskbar");
+        Row("Use cacad's taskbar", "Hides the Windows taskbar and puts cacad's own in its place: Start and search, your apps and Wi-Fi, battery, sound and notifications together in the middle, with a glass highlight that flows from icon to icon and labels that slide in. Turn it off and the Windows taskbar comes straight back.",
+            Switch(_s.TaskbarDock, v => _s.TaskbarDock = v));
+        var pinApp = Button("Pin an app", 130, "pin");
+        pinApp.Click += (_, _) => { if (CacadDock.Instance is { } d && _s.TaskbarDock) d.ShowPicker(); };
+        Row("Pinned apps", "Any app can go on cacad's taskbar: pick from all your apps here, right-click a running one, or drop a shortcut or program on the bar.", pinApp);
+        Row("Type", "Bubbles: Start and the tray in their own bubbles. Mac: one glass dock, icons swell under the cursor. Capsule: one small pill. Ghost: no bar at all, just icons. Side: a dock down the left edge. Liquid: a blob of glass that bulges toward the cursor. Arc: your apps as a fanned hand of cards; the one under the cursor slides up out of the hand. Orb: one orb in the corner, your apps bloom out of it. Command: a search bar in the dock that finds your apps as you type.",
+            Seg(new[] { ("bubbles", "Bubbles"), ("mac", "Mac"), ("capsule", "Capsule"), ("ghost", "Ghost"), ("side", "Side"), ("liquid", "Liquid"), ("arc", "Arc"), ("orb", "Orb"), ("command", "Command") }, _s.DockType, v => _s.DockType = v, 600), below: true);
+        Row("Hover", "Flow: a glass highlight glides from icon to icon. Jelly: soft icons that squash when clicked, wobble when an app opens and lean toward the cursor.",
+            Seg(new[] { ("flow", "Flow"), ("jelly", "Jelly") }, _s.DockHover, v => _s.DockHover = v, 200));
+        Row("Peek", "Tucks the taskbar away until the cursor touches the bottom of the screen.", Switch(_s.DockPeek, v => _s.DockPeek = v));
+        Row("Icon size", "How big your apps are on cacad's taskbar. Windows draws them at 24.", Slider(24, 44, 2, _s.DockIconSize, v => $"{v}", v => _s.DockIconSize = v));
+
+        NewGroup("Look");
+        Row("Style", "Default leaves it as Windows draws it. Frosted, Liquid and Prism are the island's own glass: on cacad's taskbar they look through to what's behind (frosted and blurred, clear with a bending rim, or a thick colour-splitting prism).",
+            Seg(new[] { ("default", "Default"), ("clear", "Clear"), ("blur", "Glass"), ("acrylic", "Acrylic"), ("color", "Colour"), ("frosted", "Frosted"), ("liquid", "Liquid"), ("prism", "Prism") }, _s.TaskbarStyle, v => _s.TaskbarStyle = v, 620), below: true);
+        Row("Tint strength", "How much colour shows over the glass.", Slider(0, 100, 5, _s.TaskbarTintPct, v => $"{v}%", v => _s.TaskbarTintPct = v));
+
+
+
+        // ===== Cursor =====
+        NewPage("cursor", "Cursor", "mouse-pointer", "Skins for the Windows pointer. Windows gives you your own cursors back.");
+        NewGroup("Skin");
+        CursorGrid CursorPicker()
+        {
+            var grid = new CursorGrid(_s.CursorSkin);
+            grid.Changed += v => { _s.CursorSkin = v; Changed(); };
+            return grid;
+        }
+        Row("Cursor skin", "Hover a skin to see its busy ring spin. Soft: a rounded black pointer. Sharp: a crisp black dart. Neon: black with a pink glow and a glowing spinner. Chrome: polished silver. Puffy: soft grey with a dark inner glow. Bolt: a pink lightning spear. Thorn: cream and thorny, inked in navy. Sword: a pixel-art sword. The link hand, busy spinner, help and not-allowed pointers match; the text and resize pointers stay as Windows draws them. Windows puts your own cursors back.",
+            CursorPicker(), below: true);
+        Row("Cursor size", "", Slider(100, 200, 25, _s.CursorSize, v => $"{v}%", v => _s.CursorSize = v));
 
         // ===== Live =====
         NewPage("live", "Live", "zap", "Things happening on your PC that show up in the pill for a moment, and the ones that stay while they last.");

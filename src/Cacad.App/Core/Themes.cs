@@ -38,6 +38,7 @@ public static class Themes
         new("sakura", "Sakura", new(0xFF26101E), new(0x4DFFC4D2), new(0xFFFFB7C5), "wave", Ambience.Petals, Surface: "sakura"),
         new("album", "Album", new(0xFF16161A), new(0x30FFFFFF), SKColors.White, "wave", Surface: "album"),
         new("manga", "Manga", new(0xFF0E0D10), new(0x59FFFFFF), new(0xFFFF4F5E), "wave", Surface: "manga"),
+        new("ascii", "ASCII", new(0xFF050506), new(0x33FFFFFF), SKColors.White, "wave", Surface: "ascii"),
     };
 
     /// <summary>"wallpaper" was replaced by Custom.</summary>
