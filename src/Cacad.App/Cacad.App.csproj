@@ -14,8 +14,8 @@
     <Product>cacad</Product>
     <Description>cacad - Dynamic Island for Windows</Description>
     <ApplicationIcon>Assets\cacad.ico</ApplicationIcon>
-    <Version>1.3.2</Version>
-    <FileVersion>1.3.2.0</FileVersion>
+    <Version>1.3.4</Version>
+    <FileVersion>1.3.4.0</FileVersion>
     <Copyright>cacad</Copyright>
     <!-- One shareable exe: everything, including the native graphics DLLs, packed inside it. -->
     <PublishSingleFile>true</PublishSingleFile>
