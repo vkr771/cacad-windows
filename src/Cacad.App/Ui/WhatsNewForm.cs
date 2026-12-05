@@ -38,6 +38,10 @@ internal sealed class WhatsNewForm : Form
         {
             "Dock types, glass and the pin picker for your taskbar apps.",
         }),
+        ("check", "Fixes", new[]
+        {
+            "Liquid and Prism glass no longer show stretched streaks through the open card.",
+        }),
     };
 
     private readonly PillButton _ok;

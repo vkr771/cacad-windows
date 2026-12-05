@@ -181,8 +181,10 @@ public sealed class GlassBackdrop : IDisposable
             //  - seen recently (the card's area, visible until a moment ago while only the pill showed): keep what it
             //    last looked like. That is what lets Liquid Glass stay clear through the middle of the open card.
             //  - never seen, or seen too long ago (under the pill, or after a new wallpaper): an old picture there goes
-            //    stale (the pill's middle once showed the previous wallpaper, black). Carry the nearest valid pixel
-            //    below up into it, column by column; the blur turns that into a smooth, current guess.
+            //    stale (the pill's middle once showed the previous wallpaper, black). Fill it with what is just below,
+            //    mirrored upwards: a smooth, current guess with no streaks. (Copying the pixel below straight up the
+            //    column used to stretch whatever was under the island, a face, a window edge, into hard vertical
+            //    streaks through the card.)
             const int freshSeconds = 45;
             using var behind = Behind?.Invoke(win);
             if (behind != null && behind.Width == w && behind.Height == h)
@@ -204,13 +206,22 @@ public sealed class GlassBackdrop : IDisposable
                 int x = col + offX;
                 uint carry = 0;
                 bool have = false;
+                int edge = -1;   // the last valid row below the run being filled
                 for (int row = shot.Height - 1; row >= 0; row--)
                 {
                     int y = row + offY, i = y * w + x;
                     uint* px = (uint*)(raw + i * 4);
                     bool valid = alpha[i] <= 8 || now - _seenAt![i] <= freshSeconds;
-                    if (valid) { carry = *px; have = true; }
-                    else if (have) *px = carry;
+                    if (valid) { carry = *px; have = true; edge = row; continue; }
+                    if (!have) continue;
+                    // The mirror of this row about the edge, if that is in the capture and real; else the last one.
+                    int m = edge + (edge - row) - 1;
+                    if (m < shot.Height)
+                    {
+                        int mi = (m + offY) * w + x;
+                        if (alpha[mi] <= 8 || now - _seenAt![mi] <= freshSeconds) carry = ((uint*)raw)[mi];
+                    }
+                    *px = carry;
                 }
             }
 

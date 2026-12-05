@@ -21,7 +21,13 @@ internal static class UiAnim
             Dt = (float)Math.Clamp((now - _last).TotalSeconds, 0.001, 0.05);
             _last = now;
             foreach (var step in Steps.ToList())
-                if (!step()) Steps.Remove(step);
+            {
+                // A step whose control is gone (its window closed mid-animation) throws: drop it, or it would throw
+                // on every tick from then on.
+                bool more;
+                try { more = step(); } catch { more = false; }
+                if (!more) Steps.Remove(step);
+            }
             if (Steps.Count == 0) Timer.Stop();
         };
     }
