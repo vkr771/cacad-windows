@@ -442,6 +442,7 @@ public sealed partial class IslandWindow : Form, IIslandHost
         Dock = new CacadDock(this);
         BeginInvoke(SyncBarPet);
         BeginInvoke(() => CursorSkins.Apply(Settings.CursorSkin, Settings.CursorSize));
+        BeginInvoke(() => WhatsNewForm.ShowIfNew(Settings));
         Visualizers.Live = band => Settings.RealVisualizer && Loopback.Fresh ? Loopback.Level(band) : null;
         LayoutWindow();
         RegisterHotkeys();

@@ -98,9 +98,10 @@ public sealed class SettingsStore
     public string CompanionSpecies { get; set; } = "cat";     // which companion lives on the island
     public string CompanionSkin { get; set; } = "natural";    // its coat
     public string CompanionOutfit { get; set; } = "none";
-    public bool CompanionOnBar { get; set; }
+    public bool CompanionOnBar { get; set; }                  // it jumped down to the taskbar (3 quick clicks), see BarPet
     public string CursorSkin { get; set; } = "";              // "" (Windows' own) | soft | sharp | neon | sword, see CursorSkins
-    public int CursorSize { get; set; } = 100;                // percent of the normal pointer size                  // it jumped down to the taskbar (3 quick clicks), see BarPet
+    public int CursorSize { get; set; } = 100;                // percent of the normal pointer size
+    public string SeenNotes { get; set; } = "";                // the "what's new" notes last shown, see WhatsNewForm
     // Taskbar studio (see TaskbarStyler)
     public string TaskbarStyle { get; set; } = "default";     // default | clear | blur | acrylic | color | frosted | liquid | prism
     public string TaskbarColor { get; set; } = "custom";      // custom | theme | album | aurora
