@@ -143,7 +143,7 @@ internal sealed class PinPicker : Form
         b = null;
         try
         {
-            if (ShellImages.Get(a.Path, 64) is { } img)
+            if (AppIcons.Get(a.Path, 64) is { } img)
             {
                 using var data = img.Encode(SKEncodedImageFormat.Png, 100);
                 using var ms = new MemoryStream(data.ToArray());

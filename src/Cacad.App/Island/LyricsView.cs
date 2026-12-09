@@ -8,7 +8,7 @@ namespace Cacad;
 /// upcoming lines are dimmer, sung lines dimmer still and slightly out of focus, and focus falls off with distance.
 /// Long instrumental breaks show three dots that fill one by one over the break and breathe.
 /// Used large in the card (left-aligned, wrapping) and small in the pill (centred, one row per line).</summary>
-public sealed class LyricsView
+public sealed partial class LyricsView
 {
     /// <param name="Unsung">brightness of the words not sung yet on the active line.</param>
     /// <param name="Shadow">a soft dark halo under the text, so it reads over bright glass and pictures.</param>
@@ -129,7 +129,16 @@ public sealed class LyricsView
         bool moving = _manualSpring.Step(dt);
         if (now - _manualAt > 2.5) _manual = (float)_manualSpring.Value;
 
-        float anchorY = box.Top + box.Height * _s.Anchor - (_s.Center ? _rows[active].Height / 2 : 0);
+        string look = LookNow;
+        if (look == "big")
+        {
+            foreach (var r in _rows) { r.Y.Snap(r.PendingY); r.Focus.Snap(r.Focus.Target); }
+            DrawBig(c, song, active, line, box, pos, now, a);
+            Moving = moving;
+            return;
+        }
+        bool roll = look == "roll";
+        float anchorY = roll ? box.MidY - _rows[active].Height / 2 : box.Top + box.Height * _s.Anchor - (_s.Center ? _rows[active].Height / 2 : 0);
         var paper = G.PaperBase;
 
         c.Save();
@@ -142,6 +151,16 @@ public sealed class LyricsView
             float top = anchorY + (float)r.Y.Value + _manual;
             if (top > box.Bottom + 4 || top + r.Height < box.Top - 4) { r.Hit = SKRect.Empty; continue; }
 
+            // Roll: the list is wrapped round a drum, tipping away above and below.
+            float tip = 1;
+            if (roll)
+            {
+                float drum = box.Height * 0.62f, ang = (top + r.Height / 2 - box.MidY) / drum;
+                if (Math.Abs(ang) > 1.4f) { r.Hit = SKRect.Empty; continue; }
+                tip = MathF.Cos(ang);
+                top = box.MidY + drum * 0.86f * MathF.Sin(ang) - r.Height / 2;
+            }
+
             float f = (float)Math.Clamp(r.Focus.Value, 0, 1);
             int d = i - active;
             // Upcoming lines are a little brighter than sung ones; both fall off with distance.
@@ -149,6 +168,7 @@ public sealed class LyricsView
             float alpha = rest + (1 - rest) * f;
             float blur = (1 - f) * Math.Min(_s.MaxBlur, (Math.Abs(d) - (d > 0 ? 0.6f : 0)) * _s.MaxBlur / 3f);
             float scale = _s.SideScale + (1 - _s.SideScale) * f;
+            if (roll) { alpha *= tip; blur = 0; scale *= 0.7f + 0.3f * tip; }
 
             // Edge fade: rows fade out as they reach the top and bottom of the box.
             float edge = Math.Min(top + r.Height / 2 - box.Top, box.Bottom - (top + r.Height / 2));
@@ -164,11 +184,11 @@ public sealed class LyricsView
             c.Save();
             // Scale about the line's leading edge (card) or centre (pill), as the list does.
             c.Translate(px, top + r.Height / 2);
-            c.Scale(scale);
+            c.Scale(scale, scale * (roll ? Math.Max(0.15f, tip) : 1));
             c.Translate(-px, -(top + r.Height / 2));
             using var filter = blur > 0.2f ? SKImageFilter.CreateBlur(blur, blur) : null;
             using var layer = new SKPaint { ImageFilter = filter, Color = SKColors.White.WithAlpha(G.A(alpha * a)) };
-            var bounds = SKRect.Create(box.Left - 10, top - 8, box.Width + 20, r.Height + 16);
+            var bounds = SKRect.Create(box.Left - 20, top - 20, box.Width + 40, r.Height + 40);
             c.SaveLayer(bounds, layer);
 
             if (song.Lines[i].Text.Length == 0)
@@ -177,7 +197,9 @@ public sealed class LyricsView
             {
                 // The active line fills from dim to white as it is sung.
                 float fill = i == active && line != null ? Sung(song, i, pos) : i < active ? 1 : 0;
-                for (int k = 0; k < r.Text.Length; k++)
+                // Every line in the picked look, so the list is all one style.
+                bool styled = look is not ("classic" or "roll") && DrawLook(c, look, r, px, top, fill, now, box.Width, i == active);
+                for (int k = 0; k < r.Text.Length && !styled; k++)
                 {
                     string s = r.Text[k];
                     float tw = WorldText.Measure(font, s);

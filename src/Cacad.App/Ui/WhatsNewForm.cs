@@ -8,39 +8,54 @@ namespace Cacad;
 internal sealed class WhatsNewForm : Form
 {
     /// <summary>The notes' id. Change it whenever <see cref="Notes"/> changes, so the window shows again.</summary>
-    public const string Id = "2026-12-cursors-ascii";
+    public const string Id = "2026-12-v135";
 
     private static readonly (string Icon, string Title, string[] Lines)[] Notes =
     {
-        ("mouse-pointer", "Cursor skins", new[]
+        ("phone", "Calls", new[]
         {
-            "Eight new pointer sets: Soft, Sharp, Neon, Chrome, Puffy, Bolt, Thorn and Sword.",
-            "Each comes with a matching link hand and busy ring, and a size slider.",
-            "Pick one on the new Cursor page in settings. Your own cursors come back when cacad closes.",
+            "On a Zoom, Teams, WhatsApp, Discord or Meet call, the pill shows it, with mute, camera, open and hang-up buttons.",
         }),
-        ("palette", "ASCII theme", new[]
+        ("mic-vocal", "Lyric styles", new[]
         {
-            "A new black and white surface: a live field of characters with a soft white glow.",
-            "It ripples under your pointer, and a decode wave sweeps across now and then.",
+            "Ten ways to show lyrics: Glow, Sweep, Bounce, Typewriter, Matrix, Focus, Big word, Wave, Neon and Roll.",
+            "Pick one in Settings, under Music. The whole Lyrics tab follows it.",
         }),
-        ("clock", "Half-block clock", new[]
+        ("cloud-sun", "Weather sky", new[]
         {
-            "Chunky block-character figures for the pill and the card. Each cell fills up when the minute turns.",
-            "On the card, a scan line, a seconds bar and the date.",
+            "The weather card shows the sky as it is outside: sun or moon, clouds, rain, snow, lightning or fog.",
         }),
-        ("heart", "Companion", new[]
+        ("hourglass", "Screen time and app limits", new[]
         {
-            "Outfits now fit the full body when your pet walks on the taskbar.",
-            "The pet walks on every taskbar type, the orb included.",
-            "New moods for Word, Excel, PowerPoint, Outlook and OneNote, on the desktop and on the web.",
+            "See how long you spend in each app, by day, week or month, on the Widgets tab.",
+            "Set a daily limit for an app and get a gentle nudge when it runs out. Nothing is ever closed or blocked.",
+        }),
+        ("cpu", "Game strip", new[]
+        {
+            "A small strip over full-screen games with CPU, graphics, memory, battery and the time.",
+        }),
+        ("zap", "Gestures", new[]
+        {
+            "Ctrl, Shift or Alt with scroll for volume, songs and brightness. Swipe the pill to change songs.",
+            "Ctrl+click mutes, Shift+click takes a screenshot, Alt+click starts a focus session.",
         }),
         ("panel-bottom", "Taskbar", new[]
         {
-            "Dock types, glass and the pin picker for your taskbar apps.",
+            "Five new Matrix types: Board, Halftone, Dotfield, Paper and Modules.",
+            "Pinned apps show their real icons straight away, and an open app no longer shows twice.",
         }),
-        ("check", "Fixes", new[]
+        ("palette", "Surfaces and clocks", new[]
         {
-            "Liquid and Prism glass no longer show stretched streaks through the open card.",
+            "New surfaces: Silk, Rain and Contour.",
+            "New clock faces: Particles, Liquid and Eclipse.",
+        }),
+        ("mouse-pointer", "Cursor skins", new[]
+        {
+            "Seven more: Glass, Pixel, Dot matrix, Paper plane, Ink, Blueprint and Feather.",
+        }),
+        ("check", "Also", new[]
+        {
+            "A new cacad icon.",
         }),
     };
 

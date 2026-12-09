@@ -55,7 +55,7 @@ internal sealed partial class DockWindow
             {
                 l = _leftB.Left + 6 * s; r = _rightB.Right - 6 * s;
                 float iconTop = _leftB.MidY - _icon / 2 + 1 * s;
-                bool glassEverywhere = Type is "mac" or "capsule" or "liquid";
+                bool glassEverywhere = Dots || Type is "mac" or "capsule" or "liquid";
                 if (Type == "ghost") y = iconTop;
                 else if (glassEverywhere || x <= _leftB.Right || x >= _rightB.Left) y = _leftB.Top - Rise(x) + 1 * s;
                 else y = iconTop;   // Bubbles: the apps sit bare between the two bubbles

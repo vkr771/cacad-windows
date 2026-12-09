@@ -18,7 +18,16 @@ public sealed partial class IslandWindow
 
     /// <summary>The pill shows an activity that does something when tapped (pause a timer, join a meeting): then
     /// resting the pointer on it does not open the card, so it can be tapped. Clicking elsewhere still works as usual.</summary>
-    private bool ActivityTakesClicks => _mode == Mode.Pill && CurrentActivity?.Click != null;
+    private bool ActivityTakesClicks => _mode == Mode.Pill && CurrentActivity is { } a && (a.Click != null || a.ClickAt != null);
+
+    /// <summary>The pointer in the resting pill, in the shown activity's drawing coordinates.</summary>
+    public SKPoint? PointerOnIsland => _mode == Mode.Pill && _pointer is { } p ? ToActivity(p) : null;
+
+    /// <summary>The activity is drawn centred in the room right of the cat.</summary>
+    private SKPoint ToActivity(SKPoint p) => new(p.X - CatSlot / 2, p.Y);
+
+    /// <summary>A tab came or went (a call started or ended).</summary>
+    public void PanelsChanged() => Invalidate();
 
     public LiveActivity? FindActivity(string id) => _activities.FirstOrDefault(a => a.Id == id);
 

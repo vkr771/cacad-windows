@@ -6,7 +6,7 @@ namespace Cacad;
 
 /// <summary>Windows notifications, mirrored on the island: when an app shows a toast (WhatsApp, Discord, Mail…), the
 /// pill grows into a banner with the app's icon, who it is from and the message, for a few seconds. Click it to
-/// open the notification centre. Reads Windows' notification list (with your permission in Windows Settings ›
+/// open what it's about. Reads Windows' notification list (with your permission in Windows Settings ›
 /// Privacy › Notifications); nothing leaves the PC.</summary>
 public sealed class Notifications : IDisposable
 {
@@ -20,7 +20,7 @@ public sealed class Notifications : IDisposable
     private DateTime _showUntil;
     private bool _seeded;
 
-    public sealed record Item(string App, string Title, string Body, SKImage? Icon, DateTime At);
+    public sealed record Item(string App, string Title, string Body, SKImage? Icon, DateTime At, string AppId = "", uint Id = 0);
 
     /// <summary>The last few, newest first (for the card).</summary>
     public List<Item> Recent { get; } = new();
@@ -80,7 +80,9 @@ public sealed class Notifications : IDisposable
         if (texts.Count == 0) return null;
         string title = texts[0], body = string.Join("  ", texts.Skip(1));
         if (app.Length == 0) app = title;
-        return new Item(app, title, body, Icon(n, app), DateTime.Now);
+        string id = "";
+        try { id = n.AppInfo?.AppUserModelId ?? ""; } catch { }
+        return new Item(app, title, body, Icon(n, app), DateTime.Now, id, n.Id);
     }
 
     /// <summary>Emoji and other symbols the pill's font cannot draw are dropped, and line breaks become spaces.</summary>
@@ -127,7 +129,11 @@ public sealed class Notifications : IDisposable
             _queue.Enqueue(it);
         }
         if (Recent.Count > 20) Recent.RemoveRange(20, Recent.Count - 20);
-        if (_queue.Count > 0) _w.Companion?.Pulse("ping");
+        if (_queue.Count > 0)
+        {
+            string app = _queue.Last().App.ToLowerInvariant();
+            _w.Companion?.Pulse(Chats.Any(app.Contains) ? "chatping" : app.Contains("mail") || app.Contains("outlook") ? "mailhello" : "ping");
+        }
         Next();
     }
 
@@ -152,10 +158,80 @@ public sealed class Notifications : IDisposable
             Priority = 50,
             Width = Math.Clamp(textW + 86, 300, 440),
             Interval = 1 / 20.0,
-            Click = () => { try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ms-actioncenter:") { UseShellExecute = true }); } catch { } Dismiss(); },
+            Click = () => { Dismiss(); Open(it); },
             Stop = ($"Mute {it.App}", () => { if (!S.NotificationsMuted.Contains(it.App)) S.NotificationsMuted.Add(it.App); S.Save(); Dismiss(); }),
             Draw = (c, w, h, a, t) => DrawBanner(c, it, body, w, h, a),
         });
+    }
+
+    private static readonly string[] Chats = { "whatsapp", "telegram", "discord", "messenger", "instagram", "slack", "signal", "teams", "snapchat", "phone link" };
+
+    // ---------- opening one ----------
+
+    /// <summary>Opens what a notification is about. Only Windows can hand the app the notification itself (that's what
+    /// takes it to the right chat or mail), so the notification is pressed where Windows shows it: the pop-up while it's
+    /// on screen, or the notification centre. If it's gone from both, the app comes to the front.</summary>
+    public void Open(Item it)
+    {
+        Recent.Remove(it);
+        _w.Collapse();
+        _w.Invalidate();
+        Task.Run(async () =>
+        {
+            bool done = PressIn(it);
+            if (!done && await Waiting(it))
+            {
+                Shell.Open("ms-actioncenter:");
+                for (int i = 0; i < 8 && !done; i++)
+                {
+                    await Task.Delay(220);
+                    done = PressIn(it);
+                }
+            }
+            if (!done) try { _w.BeginInvoke(() => Front(it)); } catch { }
+        });
+    }
+
+    /// <summary>Presses the notification in the pop-up or the notification centre, if it's there.</summary>
+    private static bool PressIn(Item it)
+    {
+        string start = it.Body.Split("  ")[0];
+        if (start.Length > 24) start = start[..24];
+        bool Match(string raw)
+        {
+            string n = Clean(raw);
+            return n.Contains(it.Title, StringComparison.OrdinalIgnoreCase) && n.Contains(start, StringComparison.OrdinalIgnoreCase)
+                && !n.StartsWith("Clear", StringComparison.OrdinalIgnoreCase) && !n.StartsWith("Dismiss", StringComparison.OrdinalIgnoreCase)
+                && !n.StartsWith("Close", StringComparison.OrdinalIgnoreCase) && !n.Contains("settings", StringComparison.OrdinalIgnoreCase);
+        }
+        foreach (var h in AppWindows.CoreWindows())
+        {
+            string exe = Path.GetFileNameWithoutExtension(AppWindows.PathOf(h)).ToLowerInvariant();
+            if (exe is "shellexperiencehost" or "explorer" or "shellhost" && Uia.Press(h, Match, buttonsOnly: false)) return true;
+        }
+        return false;
+    }
+
+    private static async Task<bool> Waiting(Item it)
+    {
+        try { return (await UserNotificationListener.Current.GetNotificationsAsync(NotificationKinds.Toast)).Any(n => n.Id == it.Id); }
+        catch { return false; }
+    }
+
+    /// <summary>The app's window in front (the one titled with the sender, if there is one), or the app started.</summary>
+    private static void Front(Item it)
+    {
+        string app = it.App.ToLowerInvariant(), id = it.AppId.ToLowerInvariant();
+        bool Mine((IntPtr Hwnd, string Title, string Exe) w)
+        {
+            if (id.Length > 0 && string.Equals(ShellApps.WindowId(w.Hwnd), it.AppId, StringComparison.OrdinalIgnoreCase)) return true;
+            if (w.Exe.Length < 4 || w.Exe is "explorer" or "applicationframehost") return w.Exe == "applicationframehost" && w.Title.Contains(it.App, StringComparison.OrdinalIgnoreCase);
+            return app == w.Exe || id.Contains(w.Exe) || app.Replace(" ", "").Contains(w.Exe);
+        }
+        var found = AppWindows.All().Where(Mine).OrderByDescending(w => w.Title.Contains(it.Title, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (found.Count > 0) CacadDock.Activate(found[0].Hwnd);
+        else if (id.Length > 0) Shell.Open(ShellApps.Prefix + it.AppId);
+        else Shell.Open("ms-actioncenter:");
     }
 
     private void Dismiss() { _showUntil = DateTime.MinValue; Next(); }

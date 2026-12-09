@@ -38,14 +38,17 @@
 <p align="center"><img src="docs/images/cards.png" alt="The island opened into a card" width="100%"></p>
 
 - **Music.** Whatever is playing (Spotify, YouTube Music in a browser, Apple Music, any app that shows in Windows' media controls): artwork, controls and a progress bar you can scrub. Your phone can play through the PC over Bluetooth, and shows on the island too.
-- **Live lyrics.** The line being sung shows in the pill, and the Lyrics tab scrolls the whole song the way Apple Music does. Click a line to jump there.
+- **Live lyrics.** The line being sung shows in the pill, and the Lyrics tab scrolls the whole song the way Apple Music does. Click a line to jump there. Ten lyric styles: Glow, Sweep, Bounce, Typewriter, Matrix, Focus, Big word, Wave, Neon and Roll.
+- **Calls:** on a Zoom, Teams, WhatsApp, Discord or Meet call, the pill shows it with mute, camera and hang-up buttons.
 - **A visualizer that follows the music**, listening to what your PC plays.
 - **Clock faces**, weather, a file shelf, clipboard history with smart actions (codes, colours, emails, addresses), notes and to-dos, widgets and an app launcher.
 - **Calendar:** a countdown in the pill before each event, from the calendars in Windows (Outlook, Google, iCloud…) or an .ics link; tap it to join the Teams, Meet or Zoom call.
 - **Send to phone:** drop files on the island and send them to your phone with [LocalSend](https://localsend.org), like AirDrop, straight over your Wi-Fi.
 - **Timers and a stopwatch** live in the pill: tap to pause, right-click to add time. Battery notes when you unplug, run low or finish charging.
 - **Notifications** from your apps mirrored on the island, with a history tab, per-app mute and a private mode.
-- **Quick controls:** brightness, volume, Wi-Fi, Bluetooth, focus sessions, do not disturb, mic and power mode.
+- **Quick controls:** brightness, volume, Wi-Fi, Bluetooth, focus sessions, do not disturb, mic and power mode. Shortcuts too: Ctrl, Shift or Alt with scroll for volume, songs and brightness, and swipe the pill to change songs.
+- **Screen time and app limits:** how long you spend in each app, and gentle nudges when a daily limit runs out (nothing is ever blocked).
+- **Game strip:** CPU, graphics, memory, battery and the time in a small strip over full-screen games.
 - **Peeks** for volume and brightness (replacing the Windows pop-ups), devices connecting, USB drives, screenshots, Caps Lock, lock and network changes, calls and downloads.
 
 <p align="center"><img src="docs/images/looks.png" alt="Surfaces, clock faces and companions" width="100%"></p>
@@ -65,14 +68,14 @@ A little friend lives on the island and reacts to what you're doing: it puts on 
 
 <p align="center"><img src="docs/images/surfaces.png" alt="Surfaces" width="100%"></p>
 
-Black, Graphite, three kinds of glass (Frosted, Liquid and Prism) that refract what's behind the island, a Custom surface from your own image or colours, and drawn surfaces: Aurora, Nebula, Ocean, Sunset, Ember, Obsidian, Rosé, Lavender, Sakura, Manga and ASCII, a live field of characters in black and white. **Album** paints the island from the cover of the song playing.
+Black, Graphite, three kinds of glass (Frosted, Liquid and Prism) that refract what's behind the island, a Custom surface from your own image or colours, and drawn surfaces: Aurora, Nebula, Ocean, Sunset, Ember, Obsidian, Rosé, Lavender, Sakura, Silk, Rain, Contour, Manga and ASCII, a live field of characters in black and white. **Album** paints the island from the cover of the song playing.
 
 <p align="center"><img src="docs/images/clocks.png" alt="Clock faces" width="100%"></p>
 
 ## Taskbar and cursors
 
-- **cacad's own taskbar** in several types, with glass and your pinned apps. Turn it off and the plain Windows taskbar comes straight back.
-- **Cursor skins:** Soft, Sharp, Neon, Chrome, Puffy, Bolt, Thorn and Sword, each with a matching link hand and busy ring, in any size. Your own cursors come back when cacad closes.
+- **cacad's own taskbar** in several types, including five dot-matrix designs (Board, Halftone, Dotfield, Paper and Modules), with glass and your pinned apps. Turn it off and the plain Windows taskbar comes straight back.
+- **Cursor skins:** Soft, Sharp, Neon, Chrome, Puffy, Bolt, Thorn, Sword, Glass, Pixel, Dot matrix, Paper plane, Ink, Blueprint and Feather, each with a matching link hand and busy ring, in any size. Your own cursors come back when cacad closes.
 
 ## Light on your PC
 
@@ -91,7 +94,7 @@ Installing replaces the exe where it is, so keep cacad in a folder you can write
 
 ## Privacy
 
-Your settings, clipboard history, notes and shelf stay on your PC (`%AppData%\cacad`), and so does your Windows calendar, which cacad reads on the PC. cacad only goes online for:
+Your settings, clipboard history, notes, shelf and screen time stay on your PC (`%AppData%\cacad`), and so does your Windows calendar, which cacad reads on the PC. cacad only goes online for:
 
 | Feature | Service | What's sent |
 |---|---|---|

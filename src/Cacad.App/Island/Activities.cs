@@ -16,6 +16,8 @@ public sealed class LiveActivity
     public Func<float?>? Progress { get; set; }
     /// <summary>Clicking the pill while this shows (null: open the card as usual).</summary>
     public Action? Click { get; set; }
+    /// <summary>For one with buttons of its own: a click at this point (its drawing coordinates); false opens the card.</summary>
+    public Func<SKPoint, bool>? ClickAt { get; set; }
     /// <summary>Offered on the right-click menu, e.g. "Stop timer".</summary>
     public (string label, Action act)? Stop { get; set; }
     /// <summary>More things it offers on the right-click menu (pause, add a minute...), each read when the menu opens.</summary>

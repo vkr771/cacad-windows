@@ -3,7 +3,7 @@ using SkiaSharp;
 namespace Cacad;
 
 /// <summary>The card's notification history: the last messages your apps showed, newest first, so a banner you
-/// missed in the pill can be read later. Click one to open Windows' notification centre; scroll for older ones.</summary>
+/// missed in the pill can be read later. Click one to open what it's about; scroll for older ones.</summary>
 public sealed class NotificationsPanel : IslandPanel
 {
     public NotificationsPanel(IIslandHost host) : base(host) { }
@@ -91,8 +91,8 @@ public sealed class NotificationsPanel : IslandPanel
     {
         if (_clear.Contains(p)) { Host.Notifier?.Recent.Clear(); _scroll = 0; Host.Invalidate(); return; }
         if (!_list.Contains(p)) return;
-        if (_rows.Any(r => r.Contains(p)))
-            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ms-actioncenter:") { UseShellExecute = true }); } catch { }
+        int i = _rows.FindIndex(r => r.Contains(p));
+        if (i >= 0 && Host.Notifier is { } n && i < n.Recent.Count) n.Open(n.Recent[i]);
     }
 
     public override bool Wheel(SKPoint p, int delta)

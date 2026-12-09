@@ -52,6 +52,14 @@ public static class WorldText
         c.DrawShapedText(Shaper(font.Typeface), s, x, y, align, font, p);
     }
 
+    /// <summary>With a paint of your own (a gradient, a glow, an outline).</summary>
+    public static void Draw(SKCanvas c, string s, float x, float y, SKFont font, SKPaint p)
+    {
+        if (string.IsNullOrEmpty(s)) return;
+        if (Simple(font)) c.DrawText(s, x, y, SKTextAlign.Left, font, p);
+        else c.DrawShapedText(Shaper(font.Typeface), s, x, y, SKTextAlign.Left, font, p);
+    }
+
     /// <summary>A soft dark halo behind text (drawn first), so light text stays readable over bright surfaces.</summary>
     public static void Shadow(SKCanvas c, string s, float x, float y, SKFont font)
     {

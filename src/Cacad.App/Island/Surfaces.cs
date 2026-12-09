@@ -187,7 +187,76 @@ half4 main(float2 fc) {
     return half4(half3(col), 1.0);
 }";
 
-    private sealed record Def(string Sksl, bool Animated, double Interval);
+    // Silk: dark plum satin in tight folds, a silvery-pink sheen running along their ridges toward the pointer.
+    private const string Silk = Common + @"
+half4 main(float2 fc) {
+    float sc = max(uSize.y, uSize.x * 0.42);
+    float2 uv = (fc - uOrigin) / sc;
+    float aspect = uSize.x / sc;
+    float t = uTime * 0.11;
+    float warp = fbm4(uv * 0.9 + float2(t * 0.6, -t * 0.4));
+    float ph = uv.x * 2.6 + sin(uv.y * 2.2 + t * 1.6) * 1.1 + warp * 2.4 + t;
+    float fold = sin(ph * 2.3) * 0.5 + 0.5;
+    float ridge = pow(fold, 6.0);
+    float2 lp = float2(uPointer.x * aspect, uPointer.y * uSize.y / sc);
+    float lamp = exp(-dot(uv - lp, uv - lp) * 1.4);
+    float3 base = mix(float3(0.10, 0.025, 0.07), float3(0.20, 0.05, 0.12), fold);
+    float3 col = base + float3(1.0, 0.78, 0.86) * ridge * (0.10 + 0.32 * lamp) + float3(0.45, 0.14, 0.26) * lamp * 0.12;
+    col -= float3(0.03, 0.01, 0.02) * pow(1.0 - fold, 3.0);
+    col *= 1.0 - 0.22 * uOpen;
+    return half4(half3(col), 1.0);
+}";
+
+    // Rain: a wet window at night. Out-of-focus city lights drift behind it (the drops are drawn crisp on top).
+    private const string Rain = Common + @"
+half4 main(float2 fc) {
+    float2 uv = (fc - uOrigin) / uSize.y;
+    float yy = (fc.y - uOrigin.y) / uSize.y;
+    float aspect = uSize.x / uSize.y;
+    float t = uTime * 0.04;
+    float3 col = mix(float3(0.035, 0.045, 0.085), float3(0.015, 0.02, 0.04), yy);
+    for (int i = 0; i < 12; i++) {
+        float fi = float(i);
+        float h1 = hash21(float2(fi, 7.0)), h2 = hash21(float2(fi, 13.0)), h3 = hash21(float2(fi, 21.0));
+        float2 c = float2(fract(h1 + t * (0.3 + h2 * 0.5)) * (aspect + 0.8) - 0.4, 0.25 + 0.7 * h2);
+        float r = 0.1 + 0.16 * h3;
+        float3 tint = h3 < 0.33 ? float3(1.0, 0.62, 0.26) : h3 < 0.66 ? float3(1.0, 0.36, 0.52) : float3(0.36, 0.70, 1.0);
+        float d = length(uv - c);
+        col += tint * (smoothstep(r, r * 0.8, d) * 0.12 + exp(-d * d / (r * r)) * 0.05) * (0.7 + 0.3 * sin(uTime * 0.7 + fi * 3.0));
+    }
+    col += (hash21(fc) - 0.5) * 0.012;
+    col *= 1.0 - 0.25 * uOpen;
+    return half4(half3(col), 1.0);
+}";
+
+    // Contour: a topographic map in teal; the land rises in a hill wherever the pointer is.
+    private const string Contour = Common + @"
+float land(float2 uv, float2 lp, float t) {
+    float2 d = uv - lp;
+    return fbm4(uv * 1.1 + float2(t, t * 0.6)) * 1.6 + sin(uv.x * 1.3 - t) * 0.2 + exp(-dot(d, d) * 5.0) * 0.9;
+}
+half4 main(float2 fc) {
+    float sc = max(uSize.y, uSize.x * 0.42);
+    float2 uv = (fc - uOrigin) / sc;
+    float aspect = uSize.x / sc;
+    float t = uTime * 0.04;
+    float2 lp = float2(uPointer.x * aspect, uPointer.y * uSize.y / sc);
+    float e = 1.0 / sc;
+    float h = land(uv, lp, t);
+    float gx = land(uv + float2(e, 0.0), lp, t) - h, gy = land(uv + float2(0.0, e), lp, t) - h;
+    float g = max(length(float2(gx, gy)) * 9.0, 1e-4);
+    float v = h * 9.0;
+    float d = abs(fract(v + 0.5) - 0.5) / g;
+    float n = floor(v + 0.5);
+    bool index = abs(n - 5.0 * floor(n / 5.0)) < 0.5;
+    float line = 1.0 - smoothstep(0.4, 1.4, d);
+    float3 col = mix(float3(0.02, 0.06, 0.06), float3(0.035, 0.09, 0.085), smoothstep(0.4, 1.8, h));
+    col += float3(0.36, 0.80, 0.65) * line * (index ? 0.75 : 0.32);
+    col *= 1.0 - 0.25 * uOpen;
+    return half4(half3(col), 1.0);
+}";
+
+    private sealed record Def(string Sksl, bool Animated, double Interval, int Div = 0);
 
     private static readonly Dictionary<string, Def> Defs = new()
     {
@@ -200,6 +269,9 @@ half4 main(float2 fc) {
         ["rose"] = new(Rose, true, 1 / 12.0),
         ["lavender"] = new(Lavender, true, 1 / 15.0),
         ["sakura"] = new(Sakura, true, 1 / 12.0),
+        ["silk"] = new(Silk, true, 1 / 15.0),
+        ["rain"] = new(Rain, true, 1 / 24.0),
+        ["contour"] = new(Contour, true, 1 / 12.0, 2),
     };
 
     private static readonly Dictionary<string, SKRuntimeEffect?> Effects = new();
@@ -242,7 +314,7 @@ half4 main(float2 fc) {
         var effect = Effect(id);
         if (effect != null && Defs.TryGetValue(id, out var def))
         {
-            int div = def.Animated || moving ? 3 : 2;
+            int div = def.Div > 0 && !moving ? def.Div : def.Animated || moving ? 3 : 2;
             // Animated layers change every frame; a still one only when its size does.
             int frame = def.Animated ? (int)(time / def.Interval) : 0;
             var key = Key(id, (int)island.Left, (int)island.Top, (int)island.Width, (int)island.Height, div, frame, (int)(open * 40));
@@ -276,6 +348,7 @@ half4 main(float2 fc) {
         }
 
         if (id == "nebula") Stars(c, w, h, time);
+        if (id == "rain") Drops(c, w, h, time);
     }
 
     private static SKImage? Render(SKRuntimeEffect effect, SKRect island, int div, double time, SKPoint pointer01, float open)
@@ -308,6 +381,57 @@ half4 main(float2 fc) {
         uint x = unchecked((uint)n * 2654435761u);
         x ^= x >> 15; x = unchecked(x * 2246822519u); x ^= x >> 13;
         return (x & 0xFFFFFF) / (float)0x1000000;
+    }
+
+    /// <summary>Raindrops on the glass, crisp over the blurred lights: beads that sit still, and now and then one that
+    /// runs down, leaving a trail of small beads behind it. Placed across the full card, like the stars.</summary>
+    private static void Drops(SKCanvas c, float w, float h, double time)
+    {
+        using var p = new SKPaint { IsAntialias = true };
+        const float spanW = 560, spanH = 240;
+        float t = (float)time;
+        void Bead(float x, float y, float r, float a)
+        {
+            if (Math.Abs(x) > w / 2 + r || y > h + r || y < -r) return;
+            p.Color = SKColors.Black.WithAlpha(G.A(0.35f * a));
+            c.DrawOval(x + r * 0.12f, y + r * 0.2f, r, r * 1.12f, p);
+            p.Color = SKColors.White.WithAlpha(G.A(0.16f * a));
+            c.DrawOval(x, y, r, r * 1.12f, p);
+            p.Color = SKColors.White.WithAlpha(G.A(0.45f * a));
+            p.Style = SKPaintStyle.Stroke;
+            p.StrokeWidth = Math.Max(0.5f, r * 0.16f);
+            using (var arc = new SKPath()) { arc.AddArc(SKRect.Create(x - r * 0.8f, y - r * 0.85f, r * 1.6f, r * 1.8f), 30, 120); c.DrawPath(arc, p); }
+            p.Style = SKPaintStyle.Fill;
+            p.Color = SKColors.White.WithAlpha(G.A(0.9f * a));
+            c.DrawCircle(x - r * 0.35f, y - r * 0.45f, Math.Max(0.45f, r * 0.24f), p);
+        }
+        for (int i = 0; i < 40; i++)
+        {
+            float x = (Hash(i * 5 + 11) - 0.5f) * spanW, y = Hash(i * 9 + 4) * spanH;
+            float r = 1.3f + 3.6f * MathF.Pow(Hash(i * 13 + 7), 2);
+            Bead(x, y, r, 1);
+        }
+        // Runners: each waits a while, then slides down quickly, beads dropping off behind it.
+        for (int i = 0; i < 5; i++)
+        {
+            float period = 7 + 6 * Hash(i * 31 + 2), ph = (t / period + Hash(i * 17 + 9)) % 1, run = 0.3f;
+            if (ph > run) continue;
+            float k = ph / run, x0 = (Hash(i * 23 + 5) - 0.5f) * spanW;
+            float y = -6 + k * k * (spanH + 20), r = 3.4f + 1.4f * Hash(i * 3 + 1);
+            float x = x0 + MathF.Sin(y * 0.09f + i) * 2.2f;
+            p.Color = SKColors.White.WithAlpha(G.A(0.09f));
+            p.StrokeWidth = r * 0.9f;
+            p.StrokeCap = SKStrokeCap.Round;
+            p.Style = SKPaintStyle.Stroke;
+            c.DrawLine(x0, Math.Max(-6, y - 70), x, y - r, p);
+            p.Style = SKPaintStyle.Fill;
+            for (int j = 1; j < 6; j++)
+            {
+                float by = y - j * 13 - Hash(i * 7 + j) * 6;
+                if (by > -6) Bead(x0 + MathF.Sin(by * 0.09f + i) * 2.2f, by, 0.7f + 0.5f * Hash(i * 11 + j), 0.8f);
+            }
+            Bead(x, y, r, 1);
+        }
     }
 
     /// <summary>Stars at fixed places across the full card, so they stay put while the island grows and shrinks.</summary>

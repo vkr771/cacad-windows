@@ -10,8 +10,13 @@ namespace Cacad;
 public sealed class WeatherService
 {
     public sealed record Hour(DateTime At, double Temp, int Code, int Rain);
+    public sealed record DayAhead(DateTime Date, int Code, double High, double Low, int Rain);
     public sealed record Now(string Place, double Temp, double Feels, int Code, bool Day, double High, double Low, int RainChance, List<Hour> Hours, DateTime Fetched,
-        DateTime Sunrise = default, DateTime Sunset = default);
+        DateTime Sunrise = default, DateTime Sunset = default, double Wind = 0, string WindUnit = "km/h", int Humidity = 0, double Uv = 0, List<DayAhead>? Days = null)
+    {
+        /// <summary>Whether the sun is up at that hour (going by today's sunrise and sunset).</summary>
+        public bool IsDay(DateTime t) => Sunrise == default ? t.Hour is >= 6 and < 19 : t.TimeOfDay >= Sunrise.TimeOfDay && t.TimeOfDay < Sunset.TimeOfDay;
+    }
 
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(10) };
     static WeatherService() => Http.DefaultRequestHeaders.UserAgent.ParseAdd("cacad/1.2 (Windows desktop app)");
@@ -56,11 +61,11 @@ public sealed class WeatherService
         var (lat, lon, place) = await Where();
         if (lat == null) return (null, _s.WeatherCity.Length > 0 ? $"Couldn't find \"{_s.WeatherCity}\"" : "Set your city in Settings › Live");
         string f(double v) => v.ToString("0.###", CultureInfo.InvariantCulture);
-        string unit = _s.WeatherFahrenheit ? "&temperature_unit=fahrenheit" : "";
+        string unit = _s.WeatherFahrenheit ? "&temperature_unit=fahrenheit&wind_speed_unit=mph" : "";
         string url = $"https://api.open-meteo.com/v1/forecast?latitude={f(lat.Value)}&longitude={f(lon!.Value)}" +
-                     "&current=temperature_2m,apparent_temperature,weather_code,is_day" +
-                     "&hourly=temperature_2m,weather_code,precipitation_probability&forecast_hours=12" +
-                     "&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset&forecast_days=1&timezone=auto" + unit;
+                     "&current=temperature_2m,apparent_temperature,weather_code,is_day,wind_speed_10m,relative_humidity_2m,uv_index" +
+                     "&hourly=temperature_2m,weather_code,precipitation_probability&forecast_hours=24" +
+                     "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset&forecast_days=7&timezone=auto" + unit;
         using var doc = JsonDocument.Parse(await Http.GetStringAsync(url));
         var root = doc.RootElement;
         var cur = root.GetProperty("current");
@@ -71,11 +76,16 @@ public sealed class WeatherService
         var rain = hourly.GetProperty("precipitation_probability").EnumerateArray().Select(e => (int)Num(e)).ToList();
         var hours = times.Select((t, i) => new Hour(t, temps[i], codes[i], rain[i])).ToList();
         var daily = root.GetProperty("daily");
+        var days = daily.GetProperty("time").EnumerateArray().Select((d, i) => new DayAhead(DateTime.Parse(d.GetString()!, CultureInfo.InvariantCulture),
+            (int)Num(daily.GetProperty("weather_code")[i]), Num(daily.GetProperty("temperature_2m_max")[i]), Num(daily.GetProperty("temperature_2m_min")[i]),
+            (int)Num(daily.GetProperty("precipitation_probability_max")[i]))).ToList();
+        double Opt(string name) => cur.TryGetProperty(name, out var e) ? Num(e) : 0;
         return (new Now(place, Num(cur.GetProperty("temperature_2m")), Num(cur.GetProperty("apparent_temperature")),
             (int)Num(cur.GetProperty("weather_code")), Num(cur.GetProperty("is_day")) > 0,
             Num(daily.GetProperty("temperature_2m_max")[0]), Num(daily.GetProperty("temperature_2m_min")[0]),
             (int)Num(daily.GetProperty("precipitation_probability_max")[0]), hours, DateTime.Now,
-            Time(daily, "sunrise"), Time(daily, "sunset")), "");
+            Time(daily, "sunrise"), Time(daily, "sunset"), Opt("wind_speed_10m"), _s.WeatherFahrenheit ? "mph" : "km/h",
+            (int)Opt("relative_humidity_2m"), Opt("uv_index"), days), "");
     }
 
     private static double Num(JsonElement e) => e.ValueKind == JsonValueKind.Number ? e.GetDouble() : 0;

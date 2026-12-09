@@ -381,7 +381,7 @@ public sealed class SettingsForm : Form
 
     private static Label Keys(string keys) => new()
     {
-        Text = keys, AutoSize = false, Size = new Size(Dpi.S(130), Dpi.S(28)), TextAlign = ContentAlignment.MiddleCenter,
+        Text = keys, AutoSize = false, Size = new Size(Dpi.S(140), Dpi.S(28)), TextAlign = ContentAlignment.MiddleCenter,
         ForeColor = Ui.Text, BackColor = Ui.Knob, Font = Ui.Font(9f),
     };
 
@@ -515,6 +515,8 @@ public sealed class SettingsForm : Form
 
         NewGroup("Pill");
         Row("Lyrics", "The line being sung, in the pill. From lrclib.net (only the title, artist and length are sent), saved on your PC.", Switch(_s.Lyrics, v => _s.Lyrics = v));
+        Row("Lyric style", "How the words being sung appear, in the pill and on the Lyrics card. Play a song and click through them.",
+            Seg(LyricsView.Looks, _s.LyricStyle, v => _s.LyricStyle = v, 600), below: true);
         Row("Visualizer", "What plays beside the cover in the pill.",
             Picker(PreviewPicker.Kind.Visualizer, Visualizers.Styles.Select(v => (v.id, v.name, (string?)null)), _s.Visualizer, () => "pixels", v => _s.Visualizer = v), below: true);
         Row("Follows the music", "The visualizer listens to the sound your PC plays, instead of a pattern.", Switch(_s.RealVisualizer, v => _s.RealVisualizer = v));
@@ -540,10 +542,17 @@ public sealed class SettingsForm : Form
         Row("Start with Windows", "", Switch(StartupRegistrar.IsEnabled, v => { StartupRegistrar.SetEnabled(v); _s.LaunchAtStartup = v; }));
 
         NewGroup("Gestures and keys");
-        Row("On the pill", "Swipe sideways (touchpad): next or previous · Middle-click: play or pause · Hold: mute the mic · Scroll: volume while music plays, clock faces otherwise.", new Label { Width = 1, Height = 1, BackColor = Color.Transparent });
-        Row("Show or hide the island", "", Keys("Ctrl + Alt + N"));
+        Label None() => new() { Width = 1, Height = 1, BackColor = Color.Transparent };
+        Row("On the pill", "Swipe sideways (touchpad): next or previous · Middle-click: play or pause · Hold: mute the mic · Scroll: volume while music plays, clock faces otherwise.", None());
+        Row("Press and swipe", "Press the pill and drag: left for the next song, right for the one before, down to open the card.", None());
+        Row("With a key held", "Scrolling on the island: Ctrl changes the volume, Shift the song, Alt the brightness. Clicking the pill or the card's tabs: Ctrl mutes the sound, Shift takes a screenshot, Alt starts or ends a focus session.", None());
+        Row("Side buttons", "The mouse's back and forward buttons, on the island: previous and next song.", None());
+        Row("Show or hide the island", "",
+            Seg(new[] { ("alt-x", "Alt + X"), ("ctrl-alt-n", "Ctrl + Alt + N") }, _s.ToggleKey, v => _s.ToggleKey = v, 220));
         Row("Open settings", "", Keys("Ctrl + Alt + S"));
         Row("Mute microphone", "", Keys("Ctrl + Alt + M"));
+        Row("More shortcut keys", "Turns the ones below on or off.", Switch(_s.MoreHotkeys, v => _s.MoreHotkeys = v));
+        foreach (var (_, keys, about) in IslandWindow.MoreKeys) Row(about, "", Keys(keys));
 
         // ===== Taskbar =====
         NewPage("taskbar", "Taskbar", "panel-bottom", "cacad's own taskbar: its type, its glass and your apps on it. Turn it off and the plain Windows taskbar comes straight back.");
@@ -561,8 +570,8 @@ public sealed class SettingsForm : Form
         var pinApp = Button("Pin an app", 130, "pin");
         pinApp.Click += (_, _) => { if (CacadDock.Instance is { } d && _s.TaskbarDock) d.ShowPicker(); };
         Row("Pinned apps", "Any app can go on cacad's taskbar: pick from all your apps here, right-click a running one, or drop a shortcut or program on the bar.", pinApp);
-        Row("Type", "Bubbles: Start and the tray in their own bubbles. Mac: one glass dock, icons swell under the cursor. Capsule: one small pill. Ghost: no bar at all, just icons. Side: a dock down the left edge. Liquid: a blob of glass that bulges toward the cursor. Arc: your apps as a fanned hand of cards; the one under the cursor slides up out of the hand. Orb: one orb in the corner, your apps bloom out of it. Command: a search bar in the dock that finds your apps as you type.",
-            Seg(new[] { ("bubbles", "Bubbles"), ("mac", "Mac"), ("capsule", "Capsule"), ("ghost", "Ghost"), ("side", "Side"), ("liquid", "Liquid"), ("arc", "Arc"), ("orb", "Orb"), ("command", "Command") }, _s.DockType, v => _s.DockType = v, 600), below: true);
+        Row("Type", "Bubbles: Start and the tray in their own bubbles. Mac: one glass dock, icons swell under the cursor. Capsule: one small pill. Ghost: no bar at all, just icons. Side: a dock down the left edge. Liquid: a blob of glass that bulges toward the cursor. Arc: your apps as a fanned hand of cards; the one under the cursor slides up out of the hand. Orb: one orb in the corner, your apps bloom out of it. Command: a search bar in the dock that finds your apps as you type. The Matrix set, matte black with dot-matrix type and a red accent: Board (a dot clock and a scrolling LED display of what's playing), Halftone (icons made of dots that part to show the real one), Dotfield (a field of dots that swells under the cursor), Paper (the light one) and Modules (clock, date, app tiles and a sound meter as separate blocks).",
+            Seg(new[] { ("bubbles", "Bubbles"), ("mac", "Mac"), ("capsule", "Capsule"), ("ghost", "Ghost"), ("side", "Side"), ("liquid", "Liquid"), ("arc", "Arc"), ("orb", "Orb"), ("command", "Command"), ("board", "Board"), ("halftone", "Halftone"), ("dotfield", "Dotfield"), ("paper", "Paper"), ("modules", "Modules") }, _s.DockType, v => _s.DockType = v, 600), below: true);
         Row("Hover", "Flow: a glass highlight glides from icon to icon. Jelly: soft icons that squash when clicked, wobble when an app opens and lean toward the cursor.",
             Seg(new[] { ("flow", "Flow"), ("jelly", "Jelly") }, _s.DockHover, v => _s.DockHover = v, 200));
         Row("Peek", "Tucks the taskbar away until the cursor touches the bottom of the screen.", Switch(_s.DockPeek, v => _s.DockPeek = v));
@@ -591,7 +600,7 @@ public sealed class SettingsForm : Form
         // ===== Live =====
         NewPage("live", "Live", "zap", "Things happening on your PC that show up in the pill for a moment, and the ones that stay while they last.");
         NewGroup("Peeks");
-        Row("Notifications", "Messages from your apps, for a few seconds. Click to open the notification centre; right-click to mute that app.", Switch(_s.Notifications, v => _s.Notifications = v));
+        Row("Notifications", "Messages from your apps, for a few seconds. Click to open the chat or app it's from; right-click to mute that app.", Switch(_s.Notifications, v => _s.Notifications = v));
         Row("Hide message text", "Show who it's from, not what it says.", Switch(_s.NotificationsPrivate, v => _s.NotificationsPrivate = v));
         Row("Volume and brightness", "A bar in the pill when you change them.", Switch(_s.SystemHud, v => _s.SystemHud = v));
         Row("Hide Windows' volume pop-up", "Windows 10: its own pop-up hides while cacad shows the bar.", Switch(_s.HideWindowsOsd, v => _s.HideWindowsOsd = v));
@@ -607,8 +616,22 @@ public sealed class SettingsForm : Form
 
         NewGroup("Activities");
         Row("Downloads", "A download shows in the pill while it runs; tap the finished one to open it.", Switch(_s.LiveDownloads, v => _s.LiveDownloads = v));
-        Row("Call timer", "While an app uses your microphone, the call and its length.", Switch(_s.CallTimer, v => _s.CallTimer = v));
+        Row("Calls", "On a call in Zoom, Teams, Meet, WhatsApp, Discord, Slack and others: mute, camera, open and end buttons in the pill and on the card.", Switch(_s.CallTimer, v => _s.CallTimer = v));
         Row("Focus session", "Right-click the island › Focus. A ring counts down and a chime ends it.", Slider(5, 90, 5, _s.FocusMinutes, v => $"{v} min", v => _s.FocusMinutes = v));
+
+        NewGroup("Screen time");
+        Row("Track screen time", "How long each app is in front of you, on the Widgets tab: by day, week and month. App limits are set there too. Kept on this PC only.", Switch(_s.ScreenTime, v => _s.ScreenTime = v));
+        var clearTime = Button("Clear", 110, "trash-2");
+        clearTime.Click += (_, _) =>
+        {
+            if (MessageBox.Show(this, "Delete all screen time recorded so far? This can't be undone.", "Screen time", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) == DialogResult.OK)
+                ScreenTime.Instance?.Clear();
+        };
+        Row("Clear history", "The last 90 days are kept.", clearTime);
+
+        NewGroup("Games");
+        Row("Game strip", "CPU, graphics card, memory, battery and the time, over a fullscreen game. Clicks go through it. The game needs to be in borderless or windowed fullscreen.", Switch(_s.GameStrip, v => _s.GameStrip = v));
+        Row("Where it sits", "", Seg(new[] { ("left", "Left"), ("middle", "Middle"), ("right", "Right") }, _s.GameStripAt, v => _s.GameStripAt = v, 220));
 
         NewGroup("Calendar");
         Row("Meeting countdown", "Before each event the pill counts down; tap it to join the Teams, Meet or Zoom call. Reads Windows' calendars on this PC.",
@@ -728,7 +751,7 @@ public sealed class SettingsForm : Form
         NewGroup("Your data");
         var open = Button("Open folder", 130, "folder-open");
         open.Click += (_, _) => Shell.Open(SettingsStore.DataDir);
-        Row("Stays on this PC", "Settings, clipboard history, notes and the shelf live in your AppData folder. cacad goes online only for lyrics, weather, calendar links you add, and updates.", open);
+        Row("Stays on this PC", "Settings, clipboard history, notes, screen time and the shelf live in your AppData folder. cacad goes online only for lyrics, weather, calendar links you add, and updates.", open);
         var repo = Button("GitHub", 110, "external-link");
         repo.Click += (_, _) => Shell.Open("https://github.com/" + Updater.Repo);
         Row("Source code", "Issues and pull requests welcome.", repo);

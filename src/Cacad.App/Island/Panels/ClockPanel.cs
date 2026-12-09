@@ -24,6 +24,7 @@ public sealed class ClockPanel : IslandPanel
     public override void Draw(Frame f)
     {
         _t = f.T;
+        _faces.Pointer = f.Pointer;
         // A new face slides up a little as it fades in.
         float sw = G.Clamp01((float)((_t - _switchAt) / 0.35));
         float ease = 1 - (1 - sw) * (1 - sw);

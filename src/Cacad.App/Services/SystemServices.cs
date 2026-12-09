@@ -223,6 +223,12 @@ public static class ShellImages
 
     private static SKImage? FromHBitmap(IntPtr hbmp)
     {
+        using var bmp = ToBitmap(hbmp);
+        return bmp == null ? null : SKImage.FromBitmap(bmp);
+    }
+
+    internal static SKBitmap? ToBitmap(IntPtr hbmp)
+    {
         var bm = new Native.BITMAP();
         if (Native.GetObject(hbmp, Marshal.SizeOf<Native.BITMAP>(), ref bm) == 0 || bm.bmWidth <= 0) return null;
         int w = bm.bmWidth, h = Math.Abs(bm.bmHeight);
@@ -244,9 +250,7 @@ public static class ShellImages
             for (int i = 0; i < n; i++) if (p[i * 4 + 3] != 0) { anyAlpha = true; break; }
             if (!anyAlpha) for (int i = 0; i < n; i++) p[i * 4 + 3] = 255;
         }
-        var img = SKImage.FromBitmap(bmp);
-        bmp.Dispose();
-        return img;
+        return bmp;
     }
 }
 

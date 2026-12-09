@@ -223,17 +223,29 @@ public sealed partial class CacadDock : IDisposable
     private void RefreshApps()
     {
         var pins = Pins();
+        WatchWindowsPins(pins);
         var seen = new HashSet<string>();
         foreach (var a in Apps) a.Windows.Clear();
 
         // pinned
-        foreach (var pin in pins)
+        foreach (var pin in pins.ToList())
         {
             bool shellApp = pin.StartsWith(ShellApps.Prefix, StringComparison.OrdinalIgnoreCase);
             if (!shellApp && !File.Exists(pin)) continue;
             string key = "pin:" + pin.ToLowerInvariant();
+            if (Apps.Find(a => a.Key == key) is null)
+            {
+                var made = PinnedApp(key, pin);
+                // The same app pinned twice (its shortcut and its Start menu entry): one is enough.
+                if (Apps.Exists(a => seen.Contains(a.Key) && SamePin(a, made)))
+                {
+                    pins.Remove(pin);
+                    S.Save();
+                    continue;
+                }
+                Apps.Add(made);
+            }
             seen.Add(key);
-            if (Apps.Find(a => a.Key == key) is null) Apps.Add(PinnedApp(key, pin));
         }
 
         // running windows, in z-order (top first)
@@ -242,9 +254,8 @@ public sealed partial class CacadDock : IDisposable
         while ((h = FindWindowEx(IntPtr.Zero, h, null, null)) != IntPtr.Zero && guard++ < 3000)
         {
             if (!IsTaskWindow(h)) continue;
-            string? exe = WindowExe(h), aumid = ShellApps.WindowId(h);
-            App? app = Apps.Find(a => !a.Gone && (aumid != null && a.Aumid != null && a.Aumid.Equals(aumid, StringComparison.OrdinalIgnoreCase)
-                                                  || exe != null && a.Exe != null && a.Exe.Equals(exe, StringComparison.OrdinalIgnoreCase)));
+            string? exe = WindowExe(h), aumid = ShellApps.WindowId(h) ?? PackageId(h);
+            App? app = Match(exe, aumid);
             if (app == null)
             {
                 string key = aumid != null ? "id:" + aumid.ToLowerInvariant() : exe != null ? "exe:" + exe.ToLowerInvariant() : "hwnd:" + h;
@@ -257,12 +268,21 @@ public sealed partial class CacadDock : IDisposable
                     string? shellPath = aumid != null ? ShellApps.Prefix + aumid : null;
                     app = new App { Key = key, Exe = exe, Aumid = aumid };
                     app.Name = (store && shellPath != null ? ShellApps.DisplayName(shellPath) : null) ?? (exe != null ? Describe(exe) : Title(h));
-                    app.Icon = (store && shellPath != null ? Image(shellPath) : null) ?? (exe != null ? Image(exe) : null) ?? WindowIcon(h);
+                    app.Icon = (store && shellPath != null ? Image(shellPath) : null) ?? (exe != null && !store ? Image(exe) : null) ?? WindowIcon(h) ?? (exe != null ? Image(exe) : null);
                     Apps.Add(app);
                 }
             }
             else seen.Add(app.Key);
             app.Windows.Add(h);
+        }
+
+        // An icon that wasn't ready (a shortcut or program still being written): try again until it is.
+        if (Environment.TickCount64 - _iconsAt > 1000)
+        {
+            _iconsAt = Environment.TickCount64;
+            foreach (var a in Apps)
+                if (a.Icon == null && !a.Gone)
+                    a.Icon = (a.Pin != null ? Image(a.Pin) : null) ?? (a.Exe != null ? Image(a.Exe) : null) ?? (a.Windows.Count > 0 ? WindowIcon(a.Windows[0]) : null);
         }
 
         foreach (var a in Apps)
@@ -278,6 +298,91 @@ public sealed partial class CacadDock : IDisposable
         foreach (var a in Apps) a.Run.To(a.Windows.Contains(Foreground) ? 2 : a.Windows.Count > 0 ? 1 : 0);
     }
 
+    private long _iconsAt, _pinsAt;
+    private HashSet<string>? _windowsPins;
+
+    /// <summary>An app pinned to the Windows taskbar while cacad's is up (Start's "Pin to taskbar") is pinned here too.</summary>
+    private void WatchWindowsPins(List<string> pins)
+    {
+        if (Environment.TickCount64 - _pinsAt < 1000) return;
+        _pinsAt = Environment.TickCount64;
+        try
+        {
+            var now = Directory.Exists(PinDir) ? new HashSet<string>(Directory.GetFiles(PinDir, "*.lnk"), StringComparer.OrdinalIgnoreCase) : new();
+            if (_windowsPins != null)
+            {
+                bool any = false;
+                foreach (var f in now)
+                    if (!_windowsPins.Contains(f) && !pins.Contains(f, StringComparer.OrdinalIgnoreCase)) { pins.Add(f); any = true; }
+                if (any) S.Save();
+            }
+            _windowsPins = now;
+        }
+        catch { }
+    }
+
+    private static bool Eq(string? a, string? b) => a != null && b != null && a.Equals(b, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The app on the bar a window belongs to: by its app ID first, as Windows does it, then by its program.
+    /// Pins are looked at before anything else.</summary>
+    private App? Match(string? exe, string? aumid)
+    {
+        var live = Apps.Where(a => !a.Gone).OrderBy(a => a.Pin == null).ToList();
+        App? hit = aumid != null ? live.Find(a => Eq(a.Aumid, aumid)) : null;
+        if (hit != null || exe == null) return hit;
+        hit = live.Find(a => Eq(a.Exe, exe));
+        if (hit != null) return hit;
+        string plain = Plain(exe);
+        return live.Find(a => a.Pin != null && a.Exe != null && (Plain(a.Exe) == plain || Started(a, exe)));
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex VersionDir =
+        new(@"\\(app-|v)?\d+(\.\d+)+[^\\]*(?=\\)|\\current(?=\\)", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    /// <summary>A program's path without the version folder an update moves it out of (app-1.0.9, 126.0.1…).</summary>
+    private static string Plain(string exe) => VersionDir.Replace(exe, "").ToLowerInvariant();
+
+    /// <summary>Whether a pinned starter program (an updater, a launcher) is what runs <paramref name="exe"/>: both live
+    /// in the same install folder, and the window's program carries the pin's name.</summary>
+    private static bool Started(App pin, string exe)
+    {
+        string? a = Path.GetDirectoryName(pin.Exe), b = Path.GetDirectoryName(exe);
+        if (a == null || b == null || a.Length < 12 || a.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.Windows), StringComparison.OrdinalIgnoreCase)) return false;
+        bool within = (b + "\\").StartsWith(a + "\\", StringComparison.OrdinalIgnoreCase) || (a + "\\").StartsWith(b + "\\", StringComparison.OrdinalIgnoreCase);
+        if (!within) return false;
+        string name = Letters(pin.Name);
+        return name.Length > 2 && (Letters(Path.GetFileNameWithoutExtension(exe)) == name || Letters(Describe(exe)) == name);
+    }
+
+    private static string Letters(string s) => new(s.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
+
+    /// <summary>Whether two pins are the same app.</summary>
+    private static bool SamePin(App a, App b)
+    {
+        if (a.Pin == null || b.Pin == null) return false;
+        if (a.Aumid != null && b.Aumid != null) return Eq(a.Aumid, b.Aumid);
+        return a.Exe != null && b.Exe != null && Plain(a.Exe) == Plain(b.Exe)
+            && (Eq(a.Name, b.Name) || a.Pin.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || b.Pin.EndsWith(".exe", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static readonly Dictionary<uint, string?> PidPackage = new();
+
+    /// <summary>The app ID of the packaged app a window belongs to, when the window itself carries none.</summary>
+    private static string? PackageId(IntPtr h)
+    {
+        if (ClassOf(h) == "ApplicationFrameWindow")
+        {
+            h = FindWindowEx(h, IntPtr.Zero, "Windows.UI.Core.CoreWindow", null);
+            if (h == IntPtr.Zero) return null;
+        }
+        GetWindowThreadProcessId(h, out uint pid);
+        if (PidPackage.TryGetValue(pid, out var id)) return id;
+        IntPtr p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (p != IntPtr.Zero) { id = ShellApps.ProcessId(p); CloseHandle(p); }
+        if (PidPackage.Count > 400) PidPackage.Clear();
+        return PidPackage[pid] = id;
+    }
+
     /// <summary>An app from a pin: a shortcut, a program, or an entry of the Start menu's app list.</summary>
     private App PinnedApp(string key, string pin)
     {
@@ -286,7 +391,7 @@ public sealed partial class CacadDock : IDisposable
         {
             string id = pin[ShellApps.Prefix.Length..];
             app.Exe = ShellApps.ProgramOf(id);
-            if (app.Exe == null) app.Aumid = id;
+            if (app.Exe == null) { app.Aumid = id; if (!id.StartsWith("Microsoft.AutoGenerated", StringComparison.OrdinalIgnoreCase)) app.Exe = ShellApps.Target(pin); }
             app.Name = ShellApps.DisplayName(pin) ?? id;
         }
         else if (pin.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) { app.Exe = pin; app.Name = Describe(pin); }
@@ -296,13 +401,14 @@ public sealed partial class CacadDock : IDisposable
             app.Aumid = ShellApps.FileId(pin);
             app.Name = Path.GetFileNameWithoutExtension(pin);
         }
+        if (Eq(app.Aumid, "Microsoft.Windows.Explorer")) app.Exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
         app.Icon = Image(pin) ?? (app.Exe != null ? Image(app.Exe) : null);
         return app;
     }
 
     public int IconPx => (int)Math.Round(S.DockIconSize * (_win?.Scale ?? 1) * 2);   // loaded at twice, drawn crisp
 
-    private SKImage? Image(string path) => ShellImages.Get(path, Math.Max(64, IconPx));
+    private SKImage? Image(string path) => AppIcons.Get(path, Math.Max(64, IconPx));
 
     private static readonly Dictionary<string, string> Descriptions = new(StringComparer.OrdinalIgnoreCase);
 
@@ -373,7 +479,8 @@ public sealed partial class CacadDock : IDisposable
             using var bmp = ic.ToBitmap();
             using var ms = new MemoryStream();
             bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
-            return SKImage.FromEncodedData(ms.ToArray());
+            using var sk = SKBitmap.Decode(ms.ToArray());
+            return sk == null ? null : AppIcons.Fit(sk, 96);
         }
         catch { return null; }
     }
@@ -388,6 +495,7 @@ public sealed partial class CacadDock : IDisposable
             link.GetPath(sb, sb.Capacity, IntPtr.Zero, 0);
             Marshal.FinalReleaseComObject(link);
             string t = sb.ToString();
+            if (t.Contains('~')) t = Path.GetFullPath(t);
             return t.Length > 0 && t.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? t : null;
         }
         catch { return null; }
@@ -472,17 +580,31 @@ public sealed partial class CacadDock : IDisposable
     {
         var pins = Pins();
         if (pins.Contains(pin, StringComparer.OrdinalIgnoreCase)) return;
+        // Already there under another name (the Start menu's entry of a pinned shortcut)?
+        var made = PinnedApp("pin:" + pin.ToLowerInvariant(), pin);
+        if (Apps.Exists(a => SamePin(a, made))) return;
+        AppIcons.Forget(pin);
         pins.Add(pin);
         Changed();
     }
 
     public void Unpin(string pin)
     {
-        Pins().RemoveAll(p => p.Equals(pin, StringComparison.OrdinalIgnoreCase));
+        var gone = PinnedApp("", pin);
+        var same = Apps.Where(a => a.Pin != null && SamePin(a, gone)).Select(a => a.Pin!).ToList();
+        Pins().RemoveAll(p => p.Equals(pin, StringComparison.OrdinalIgnoreCase) || same.Contains(p));
         Changed();
     }
 
-    public bool IsPinned(string pin) => Pins().Contains(pin, StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, App> _identities = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Whether it is pinned, in this form or another (a shortcut to the same app).</summary>
+    public bool IsPinned(string pin)
+    {
+        if (Pins().Contains(pin, StringComparer.OrdinalIgnoreCase)) return true;
+        if (!_identities.TryGetValue(pin, out var id)) _identities[pin] = id = PinnedApp("", pin);
+        return Apps.Exists(a => SamePin(a, id));
+    }
 
     private void Changed()
     {
@@ -762,7 +884,7 @@ internal sealed partial class DockWindow : Form
 
     // The type of bar (see SettingsStore.DockType) and what goes with it.
     private string Type => _d.Settings.DockType;
-    private bool OneBar => Type is "mac" or "capsule" or "ghost" or "liquid";
+    private bool OneBar => Type is "mac" or "capsule" or "ghost" or "liquid" or "board" or "halftone";
     private List<CacadDock.App> _shown = new();     // the apps on the bar: yours, or what Command found
     private bool Jelly => _d.Settings.DockHover == "jelly";
 
@@ -826,14 +948,21 @@ internal sealed partial class DockWindow : Form
         float leftW = sys + searchW + (one ? pad : 2 * pad);
         var sysKinds = new List<string> { "overflow", "net" };
         if (_d.HasBattery) sysKinds.Add("battery");
+        if (type == "paper") sysKinds.Remove("battery");   // it has a ring of its own
         sysKinds.Add("volume"); sysKinds.Add("notify");
         float rightW = sysKinds.Count * sys + (one ? pad : 2 * pad);
         float appsW = apps.Sum(a => (float)a.Appear.Value * slot);
         float total = leftW + gap + appsW + gap + rightW;
-        float x = MathF.Round((Width - total) / 2);
+        // The Matrix types' own blocks at either end (left out if the bar wouldn't fit the screen).
+        var (pre, post) = DotBlocks(bubbleH, s);
+        float blockGap = DotGap, preW = pre.Sum(b => b.W + blockGap), postW = post.Sum(b => b.W + blockGap);
+        if (total + preW + postW > Width - 12 * s) { pre.Clear(); post.Clear(); preW = postW = 0; }
+        float x = MathF.Round((Width - total - preW - postW) / 2);
 
         _targets.Clear();
         _seps.Clear();
+        float barLeft = x;
+        foreach (var b in pre) { _targets.Add((b.Kind, SKRect.Create(x, top, b.W, bubbleH), null)); x += b.W + blockGap; }
         var leftBubble = new SKRect(x, top, x + leftW, top + bubbleH);
         _targets.Add(("start", SKRect.Create(x + pad, top, sys, bubbleH), null));
         _targets.Add(("search", SKRect.Create(x + pad + sys, top, searchW, bubbleH), null));
@@ -873,6 +1002,11 @@ internal sealed partial class DockWindow : Form
         _seps.Add(x - gap / 2);
         var rightBubble = new SKRect(x, top, x + rightW, top + bubbleH);
         float sx0 = x + (one ? 0 : pad);
+        _startPod = leftBubble; _sysPod = rightBubble;
+        _appsPod = new SKRect(appsLeft - 5 * s, top, x - gap + 5 * s, top + bubbleH);
+        float px = rightBubble.Right;
+        foreach (var b in post) { px += blockGap; _targets.Add((b.Kind, SKRect.Create(px, top, b.W, bubbleH), null)); px += b.W; }
+        if (Dots) { leftBubble.Left = barLeft; rightBubble.Right = px; }
         for (int i = 0; i < sysKinds.Count; i++) _targets.Add((sysKinds[i], SKRect.Create(sx0 + i * sys, top, sys, bubbleH), null));
 
         // Where the cursor is.
@@ -967,12 +1101,13 @@ internal sealed partial class DockWindow : Form
             a.Press.To(over && _press == hover && MouseButtons != MouseButtons.None ? 1 : 0);
         }
         _mx = mx;
+        if (Dots) moving |= DotFrame(dt, slot, type == "dotfield" && mx >= 0 && mx <= Width && my >= _roomH && my <= Height);
 
         VolumeFrame(now, s, top - (float)_mag.Value * MagMax * icon * 0.6f);
         moving |= _volA.Step(dt);
         NoteShape(HashCode.Combine(type, (int)leftBubble.Left, (int)leftBubble.Right, (int)rightBubble.Left, (int)rightBubble.Right, (int)(_show.Value * 50), (int)(_blobA.Value * 40), (int)_blobX.Value / 4));
-        GlassFrame(now, moving);
-        if (!moving && !_dirty && now - _paintAt < 0.5) return;
+        if (!Dots) GlassFrame(now, moving);
+        if (!moving && !_dirty && now - _paintAt < (Dots ? DotRest : 0.5)) return;
         _dirty = false;
         _paintAt = now;
         Paint(leftBubble, rightBubble, bubbleH, icon, sys, slot, s);
@@ -1055,6 +1190,7 @@ internal sealed partial class DockWindow : Form
         "battery" => $"{(int)Math.Round(_d.BatteryLevel * 100)}%{(_d.Charging ? " · charging" : "")}",
         "volume" => _d.Muted ? "Sound off" : $"Volume {(int)Math.Round(_d.Volume * 100)}%",
         "notify" => "Notifications",
+        "clock" or "date" or "play" or "display" or "meter" => DotTip(t.Kind),
         _ => t.App == null ? "" : t.App.Windows.Count == 1 ? Clip(WindowTitle(t.App.Windows[0]) is { Length: > 0 } wt ? wt : t.App.Name)
             : t.App.Windows.Count > 1 ? $"{t.App.Name} · {t.App.Windows.Count} windows" : t.App.Name,
     };
@@ -1086,6 +1222,38 @@ internal sealed partial class DockWindow : Form
             using (var hit = new SKPaint { Color = new SKColor(0, 0, 0, 1) })
                 c.DrawRect(0, _roomH, w, _barH, hit);
 
+        if (Dots) DotBar(c, leftB, rightB, icon, slot, s);
+        else PaintRow(c, leftB, rightB, icon, slot, s);
+        PaintVolume(c, s);
+
+        // The label, sliding in above (above the swollen icon, on a Mac dock).
+        float ta = (float)_tipA.Value;
+        if (ta > 0.02f && _tip.Length > 0)
+        {
+            using var font = Fonts.Med(12.5f * s);
+            float tw = font.MeasureText(_tip), th = 26 * s;
+            float tx = Math.Clamp((float)_tipX.Value - tw / 2 - 10 * s, 4, w - tw - 24 * s);
+            float rise = _hover >= 0 && _hover < _scales.Count ? icon * (_scales[_hover] - 1) : 0;
+            float ty = leftB.Top - rise - th - 8 * s + (1 - ta) * 6 * s;
+            var tr = SKRect.Create(tx, ty, tw + 20 * s, th);
+            using (var shadow = new SKPaint { IsAntialias = true, Color = SKColors.Black.WithAlpha((byte)(70 * ta)), MaskFilter = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, 6 * s) })
+                c.DrawRoundRect(SKRect.Create(tr.Left, tr.Top + 2 * s, tr.Width, tr.Height), th / 2, th / 2, shadow);
+            using (var bg = new SKPaint { IsAntialias = true, Color = new SKColor(28, 28, 34, (byte)(235 * ta)) })
+                c.DrawRoundRect(tr, th / 2, th / 2, bg);
+            using (var rim = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 1, Color = SKColors.White.WithAlpha((byte)(30 * ta)) })
+                c.DrawRoundRect(tr, th / 2, th / 2, rim);
+            using var tp = new SKPaint { IsAntialias = true, Color = SKColors.White.WithAlpha((byte)(240 * ta)) };
+            c.DrawText(_tip, tr.Left + 10 * s, tr.MidY + font.Size * 0.36f, SKTextAlign.Left, font, tp);
+        }
+        c.Restore();
+        c.Flush();
+        Present();
+    }
+
+    /// <summary>The bar itself, in every type but the Matrix ones (see DockDots).</summary>
+    private void PaintRow(SKCanvas c, SKRect leftB, SKRect rightB, float icon, float slot, float s)
+    {
+        string type = Type;
         // Ghost draws into a layer: a soft shadow under every icon, and faint until the cursor comes.
         bool ghost = type == "ghost";
         if (ghost)
@@ -1215,30 +1383,6 @@ internal sealed partial class DockWindow : Form
         }
 
         if (ghost) c.Restore();
-        PaintVolume(c, s);
-
-        // The label, sliding in above (above the swollen icon, on a Mac dock).
-        float ta = (float)_tipA.Value;
-        if (ta > 0.02f && _tip.Length > 0)
-        {
-            using var font = Fonts.Med(12.5f * s);
-            float tw = font.MeasureText(_tip), th = 26 * s;
-            float tx = Math.Clamp((float)_tipX.Value - tw / 2 - 10 * s, 4, w - tw - 24 * s);
-            float rise = _hover >= 0 && _hover < _scales.Count ? icon * (_scales[_hover] - 1) : 0;
-            float ty = leftB.Top - rise - th - 8 * s + (1 - ta) * 6 * s;
-            var tr = SKRect.Create(tx, ty, tw + 20 * s, th);
-            using (var shadow = new SKPaint { IsAntialias = true, Color = SKColors.Black.WithAlpha((byte)(70 * ta)), MaskFilter = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, 6 * s) })
-                c.DrawRoundRect(SKRect.Create(tr.Left, tr.Top + 2 * s, tr.Width, tr.Height), th / 2, th / 2, shadow);
-            using (var bg = new SKPaint { IsAntialias = true, Color = new SKColor(28, 28, 34, (byte)(235 * ta)) })
-                c.DrawRoundRect(tr, th / 2, th / 2, bg);
-            using (var rim = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 1, Color = SKColors.White.WithAlpha((byte)(30 * ta)) })
-                c.DrawRoundRect(tr, th / 2, th / 2, rim);
-            using var tp = new SKPaint { IsAntialias = true, Color = SKColors.White.WithAlpha((byte)(240 * ta)) };
-            c.DrawText(_tip, tr.Left + 10 * s, tr.MidY + font.Size * 0.36f, SKTextAlign.Left, font, tp);
-        }
-        c.Restore();
-        c.Flush();
-        Present();
     }
 
     /// <summary>Thin lines between Start, the apps and the tray (one-bar types).</summary>
@@ -1380,6 +1524,7 @@ internal sealed partial class DockWindow : Form
                 case "battery": CacadDock.Open("ms-settings:batterysaver"); break;
                 case "volume": _volOpen = !_volOpen; _volNear = _last; break;
                 case "notify": CacadDock.Keys(0x5B, 0x41); break;          // Win+A
+                case "clock" or "date" or "play" or "display" or "meter": DotClick(t.Kind); break;
                 case "app": _d.Click(t.App!); if (Query.Length > 0) CloseCommand(); break;
             }
         }

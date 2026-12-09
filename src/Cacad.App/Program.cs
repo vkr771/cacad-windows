@@ -10,6 +10,7 @@ internal static class Program
         if (Environment.GetEnvironmentVariable("CACAD_OUTFIT_TEST") is { Length: > 0 } outf) { foreach (var st in CatArt.Styles) CatArt.RenderOutfits(Path.Combine(outf, $"outfits-{st.Id}.png")); return; }
         // The taskbar guard: gives the Windows taskbar back if cacad dies while its own taskbar is on.
         if (args.Length == 2 && args[0] == "--taskbar-guard" && int.TryParse(args[1], out int guardPid)) { CacadDock.Guard(guardPid); return; }
+        if (args.Length == 2 && args[0] == "--render-screentime") { WidgetsPanel.RenderSheet(args[1]); return; }
         if (args.Length == 2 && args[0] == "--render-cursors") { CursorSkins.Sheet(args[1]); return; }
         if (args.Length == 2 && args[0] == "--render-moods") { Companion.RenderSheet(args[1]); return; }
         if (args.Length == 2 && args[0] == "--render-bodies") { CatArt.RenderBodies(args[1]); return; }

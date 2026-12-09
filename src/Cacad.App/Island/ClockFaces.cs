@@ -15,6 +15,7 @@ public sealed partial class ClockFaces
     {
         ("sky", "Sky"), ("roll", "Roll"), ("editorial", "Editorial"), ("poster", "Poster"),
         ("words", "Words"), ("dots", "Dots"), ("orbit", "Orbit"), ("dial", "Dial"), ("comic", "Comic"), ("ascii", "ASCII"),
+        ("swarm", "Particles"), ("liquid", "Liquid"), ("eclipse", "Eclipse"),
     };
 
     /// <summary>Faces from earlier versions map to the nearest one here.</summary>
@@ -44,6 +45,9 @@ public sealed partial class ClockFaces
         "orbit" or "dial" => 1 / 20.0,
         "comic" => 1.0,
         "ascii" => big ? 1 / 12.0 : 0.5,
+        "swarm" => big && Pointer != null ? 0 : double.MaxValue,
+        "liquid" => big ? 1 / 24.0 : double.MaxValue,
+        "eclipse" => big ? 1 / 12.0 : 10,
         _ => double.MaxValue,
     };
 
@@ -189,6 +193,9 @@ public sealed partial class ClockFaces
                 return total;
             }
             case "ascii": return AsciiPill(c, now, h, k, a, theme, h24);
+            case "swarm": return SwarmPill(c, false, now, h, k, a, theme, h24);
+            case "liquid": return SwarmPill(c, true, now, h, k, a, theme, h24);
+            case "eclipse": return EclipsePill(c, now, h, k, a, h24);
             case "comic":
             {
                 using var f = Fonts.Comic(22 * k);
@@ -239,6 +246,9 @@ public sealed partial class ClockFaces
             case "orbit": OrbitCard(c, now, h24, box, a, theme); break;
             case "comic": ComicCard(c, now, h24, box, a, theme); break;
             case "ascii": AsciiCard(c, now, h24, box, a, theme); break;
+            case "swarm": SwarmCard(c, false, now, h24, box, a, theme); break;
+            case "liquid": SwarmCard(c, true, now, h24, box, a, theme); break;
+            case "eclipse": EclipseCard(c, now, h24, box, a); break;
             default: DialCard(c, now, h24, box, a, theme); break;
         }
     }

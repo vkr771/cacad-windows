@@ -71,6 +71,26 @@ public static class ShellApps
         catch { return null; }
     }
 
+    /// <summary>The program an Apps-folder entry starts, if it is a desktop one.</summary>
+    public static string? Target(string path)
+    {
+        string? t = FileValue(path, new Guid("B9B4B3FC-2B51-4A42-B5D8-324146AFCF25"), 2);
+        return t != null && t.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? t : null;
+    }
+
+    /// <summary>Where a Store app is installed, and its small logo in there.</summary>
+    public static string? InstallPath(string path) => FileValue(path, new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), 15);
+    public static string? SmallLogo(string path) => FileValue(path, new Guid("86D40B4D-9069-443C-819A-2A54090DCCEC"), 2);
+
+    /// <summary>The app ID of a packaged app's process (Store apps whose windows carry none of their own).</summary>
+    public static string? ProcessId(IntPtr process)
+    {
+        var sb = new System.Text.StringBuilder(260);
+        uint n = 260;
+        try { return GetApplicationUserModelId(process, ref n, sb) == 0 && sb.Length > 0 ? sb.ToString() : null; }
+        catch { return null; }
+    }
+
     /// <summary>The app ID a window carries, if it set one (Store apps, browsers, many modern apps do).</summary>
     public static string? WindowId(IntPtr hwnd)
     {
@@ -86,22 +106,26 @@ public static class ShellApps
     }
 
     /// <summary>The app ID a shortcut carries, if any.</summary>
-    public static string? FileId(string path)
+    public static string? FileId(string path) => FileValue(path, new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), 5);
+
+    private static string? FileValue(string path, Guid fmt, uint pid)
     {
         try
         {
             var iid = typeof(IPropertyStore).GUID;
             if (SHGetPropertyStoreFromParsingName(path, IntPtr.Zero, 0, ref iid, out var store) != 0 || store == null) return null;
-            string? v = Read(store);
+            string? v = Read(store, fmt, pid);
             Marshal.ReleaseComObject(store);
             return v;
         }
         catch { return null; }
     }
 
-    private static string? Read(IPropertyStore store)
+    private static string? Read(IPropertyStore store) => Read(store, new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), 5);
+
+    private static string? Read(IPropertyStore store, Guid fmt, uint pid)
     {
-        var key = new PROPERTYKEY { fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), pid = 5 };
+        var key = new PROPERTYKEY { fmtid = fmt, pid = pid };
         var pv = new PROPVARIANT();
         if (store.GetValue(ref key, out pv) != 0) return null;
         try { return pv.vt == 31 && pv.p != IntPtr.Zero ? Marshal.PtrToStringUni(pv.p) : null; }   // VT_LPWSTR
@@ -160,5 +184,6 @@ public static class ShellApps
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     private static extern int SHGetPropertyStoreFromParsingName(string path, IntPtr bc, int flags, ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out IPropertyStore store);
     [DllImport("shell32.dll")] private static extern int SHGetKnownFolderPath(ref Guid id, uint flags, IntPtr token, out IntPtr path);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern int GetApplicationUserModelId(IntPtr process, ref uint length, System.Text.StringBuilder id);
     [DllImport("ole32.dll")] private static extern int PropVariantClear(ref PROPVARIANT pv);
 }

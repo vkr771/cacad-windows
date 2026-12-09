@@ -283,6 +283,7 @@ internal static class Native
     public const int WM_DISPLAYCHANGE = 0x007E;
     public const int WM_DPICHANGED = 0x02E0;
     public const int HOTKEY_MIC = 3;
+    public const int HOTKEY_MORE = 20;   // and up: see IslandWindow.MoreKeys
 
     [StructLayout(LayoutKind.Sequential)]
     public struct FILETIME

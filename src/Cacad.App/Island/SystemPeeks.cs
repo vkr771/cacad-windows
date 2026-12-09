@@ -281,6 +281,7 @@ public sealed class SystemPeeks : IDisposable
                 if (!_drives.ContainsKey(root))
                 {
                     string r = root;
+                    _w.Companion?.Pulse("usb");
                     _w.Toast("folder-open", $"{label} ({root.TrimEnd('\\')})  ·  open", new SKColor(120, 200, 140),
                         () => { try { Process.Start(new ProcessStartInfo("explorer.exe", r) { UseShellExecute = true }); } catch { } }, 4000);
                 }

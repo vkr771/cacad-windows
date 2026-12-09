@@ -50,16 +50,21 @@ public sealed class SettingsStore
     public bool Clock24h { get; set; }
     public bool LaunchAtStartup { get; set; }
     public bool MicMuteHotkey { get; set; } = true;
+    public string ToggleKey { get; set; } = "alt-x";           // show or hide the island: alt-x, ctrl-alt-n
+    public bool MoreHotkeys { get; set; } = true;             // see IslandWindow.MoreKeys
     public string LastPanel { get; set; } = "music";
 
     // Live features
     public bool LiveDownloads { get; set; } = true;     // a download in Downloads shows in the pill
     public bool CallTimer { get; set; } = true;         // an app using the mic shows "On a call" with a timer
+    public bool GameStrip { get; set; } = true;         // CPU, GPU and memory over a game
+    public string GameStripAt { get; set; } = "right";  // left, middle, right
     public bool ChargingAnimation { get; set; } = true;
     public bool SmartPeeks { get; set; } = true;        // codes, colours, addresses, emails in the clipboard
     public bool IdleMode { get; set; } = true;
     public int IdleMinutes { get; set; } = 3;
     public bool Lyrics { get; set; } = true;                  // synced lyrics in the pill (looked up on lrclib.net)
+    public string LyricStyle { get; set; } = "classic";      // how the sung line is drawn (LyricsView.Looks)
     public bool RealVisualizer { get; set; } = true;    // the pill's visualizer follows the actual sound
     public int FocusMinutes { get; set; } = 25;
     public bool BatteryPeeks { get; set; } = true;            // on battery, low battery, fully charged
@@ -116,7 +121,7 @@ public sealed class SettingsStore
     // cacad's own taskbar (see CacadDock)
     public bool TaskbarDock { get; set; }
     public int DockIconSize { get; set; } = 30;               // DIPs (Windows draws 24)
-    public string DockType { get; set; } = "bubbles";         // bubbles | mac | capsule | ghost | side | liquid | arc | orb | command
+    public string DockType { get; set; } = "bubbles";         // bubbles | mac | capsule | ghost | side | liquid | arc | orb | command | board | halftone | dotfield | paper | modules
     public string DockHover { get; set; } = "flow";           // flow | jelly
     public bool DockPeek { get; set; }                        // hides itself until the cursor reaches the bottom
     public List<string>? DockPins { get; set; }               // null: take the Windows taskbar's pins the first time
@@ -132,7 +137,9 @@ public sealed class SettingsStore
 
     // Content
     public List<string> WorldClocks { get; set; } = new() { "Tokyo Standard Time" };
-    public List<TodoItem> Todos { get; set; } = new();
+    public List<TodoItem> Todos { get; set; } = new();          // from before 1.3.5: moved into Notes at start, see IslandWindow
+    public bool ScreenTime { get; set; } = true;                // count the time each app is in front, see ScreenTime
+    public Dictionary<string, int> AppLimits { get; set; } = new();   // app (its ScreenTime key) → minutes a day
     public List<PinnedApp> LauncherApps { get; set; } = new();
     public List<string> Shelf { get; set; } = new();
 

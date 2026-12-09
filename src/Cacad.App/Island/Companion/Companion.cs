@@ -32,7 +32,8 @@ public sealed class Companion : IDisposable
             catch (Exception ex) { try { File.AppendAllText(Path.Combine(SettingsStore.DataDir, "crash.log"), $"==== cat sheet\r\n{ex}\r\n\r\n"); } catch { } }
         _w.Clipboard.Changed += OnClipboard;
         if (S.CompanionTyping) StartKeyboard();
-        Pulse(DateTime.Now.Hour is >= 5 and < 11 ? "morning" : "hi");
+        var now = DateTime.Now;
+        Pulse(now.DayOfWeek == DayOfWeek.Monday && now.Hour < 12 ? "monday" : now.DayOfWeek == DayOfWeek.Friday && now.Hour >= 16 ? "friday" : now.Hour is >= 5 and < 11 ? "morning" : "hi");
     }
 
     // ---------- the poses ----------
@@ -78,6 +79,47 @@ public sealed class Companion : IDisposable
         ["call"] = ("work", new(CatFace.Open, Worn: "headset")),
         ["callmuted"] = ("work", new(CatFace.Wink, Worn: "pawmouth", Bubble: "muted")),
         ["meeting"] = ("work", new(CatFace.Open, Worn: "tie")),
+        // more apps
+        ["editing"] = ("work", new(CatFace.Determined, Worn: "glasses", Side: "clapper")),
+        ["edithello"] = ("work", new(CatFace.Shades, Side: "clapper", Bubble: "lights, camera!", Motion: "jump")),
+        ["drawing"] = ("work", new(CatFace.Happy, Side: "palette")),
+        ["drawhello"] = ("work", new(CatFace.Happy, Side: "palette", Bubble: "art time!", Particles: "sparkles")),
+        ["producing"] = ("work", new(CatFace.Shades, Worn: "headphones", Side: "sliders", Motion: "bob")),
+        ["producehello"] = ("work", new(CatFace.Shades, Worn: "headphones", Side: "sliders", Bubble: "drop the beat")),
+        ["chatting"] = ("work", new(CatFace.Happy, Side: "speech")),
+        ["chathello"] = ("work", new(CatFace.Happy, Side: "speech", Bubble: "say hi for me", Motion: "tilt")),
+        ["chatping"] = ("work", new(CatFace.Surprised, Side: "speech", Motion: "jump")),
+        ["files"] = ("work", new(CatFace.Open, Side: "folder")),
+        ["shopping"] = ("work", new(CatFace.Love, Side: "cart")),
+        ["shophello"] = ("work", new(CatFace.Love, Side: "cart", Bubble: "treats too?", Particles: "coins")),
+        ["scrolling"] = ("work", new(CatFace.Open, Side: "phone")),
+        ["scrollhello"] = ("work", new(CatFace.Wink, Side: "phone", Bubble: "just 5 mins?")),
+        ["studying"] = ("work", new(CatFace.Determined, Worn: "glasses", Side: "book")),
+        ["studyhello"] = ("work", new(CatFace.Happy, Worn: "glasses", Side: "book", Bubble: "big brain time")),
+        ["sports"] = ("work", new(CatFace.Happy, Side: "ball", Motion: "bob")),
+        ["sporthello"] = ("work", new(CatFace.Surprised, Side: "ball", Bubble: "go team!", Motion: "jump")),
+        ["recording"] = ("work", new(CatFace.Shades, Side: "record")),
+        ["gamehello"] = ("work", new(CatFace.Determined, Side: "controller", Bubble: "game on!", Motion: "jump")),
+        ["codehello"] = ("work", new(CatFace.Shades, Side: "laptop", Bubble: "no bugs today", Motion: "tilt")),
+        ["callhello"] = ("work", new(CatFace.Surprised, Worn: "headset", Side: "handset", Bubble: "ring ring!", Motion: "shake")),
+        ["callbye"] = ("work", new(CatFace.Happy, Side: "handset", Bubble: "bye bye!")),
+        ["oops"] = ("work", new(CatFace.XEyes, Side: "keyboard", Bubble: "oops")),
+        ["whoa"] = ("work", new(CatFace.Spiral, Bubble: "so many tabs", Motion: "wobble")),
+        ["limitwarn"] = ("work", new(CatFace.Surprised, Side: "hourglass", Bubble: "nearly time")),
+        ["limitover"] = ("work", new(CatFace.Grumpy, Side: "hourglass", Bubble: "time's up!", Motion: "shake")),
+        ["limitsulk"] = ("work", new(CatFace.Grumpy, Side: "hourglass")),
+        ["usb"] = ("system", new(CatFace.Happy, Side: "usb", Bubble: "ooh, what's in it?")),
+        ["stormy"] = ("time", new(CatFace.Droopy, Side: "bolt", Motion: "shake")),
+        ["toohot"] = ("time", new(CatFace.Shades, Side: "sun", Particles: "sweat")),
+        ["cold"] = ("time", new(CatFace.Closed, Side: "coffee", Motion: "shake")),
+        ["stretch"] = ("time", new(CatFace.Yawn, Worn: "pawsup", Bubble: "stretch with me")),
+        ["water"] = ("time", new(CatFace.Happy, Side: "glass", Bubble: "sip some water")),
+        ["monday"] = ("time", new(CatFace.Grumpy, Side: "coffee", Bubble: "monday…")),
+        ["friday"] = ("time", new(CatFace.Shades, Bubble: "it's friday!", Particles: "sparkles", Motion: "bob")),
+        ["xmas"] = ("time", new(CatFace.Happy, Side: "tree", Particles: "sparkles")),
+        ["newyear"] = ("time", new(CatFace.Happy, Worn: "partyhat", Side: "firework", Particles: "sparkles")),
+        ["spooky"] = ("time", new(CatFace.Surprised, Side: "pumpkin")),
+        ["valentine"] = ("time", new(CatFace.Love, Side: "heart", Particles: "hearts")),
         ["popcorn"] = ("work", new(CatFace.Happy, Side: "popcorn")),
         ["screenshot"] = ("work", new(CatFace.Surprised, Side: "camera", Particles: "flash")),
         ["juggle"] = ("work", new(CatFace.Surprised, Side: "docs")),
@@ -115,9 +157,9 @@ public sealed class Companion : IDisposable
     public static readonly (string id, string name, string about)[] Groups =
     {
         ("music", "Music", "headphones and beat-bobbing, song changes, paused, too loud, muted"),
-        ("work", "Work & apps", "coding, typing, reading, browsing, Office (Word, Excel, PowerPoint, Outlook, OneNote), gaming, AI apps, trading, calls, meetings, videos, downloads, focus"),
+        ("work", "Work & apps", "coding, typing, reading, browsing, Office (Word, Excel, PowerPoint, Outlook, OneNote), gaming, video editing, drawing, music making, chats, shopping, social, studying, sports, files, AI apps, trading, calls, meetings, videos, downloads, focus, app limits"),
         ("system", "System", "low battery, offline, running hot, memory full, charging, download done"),
-        ("time", "Time of day", "hello, morning, lunch, late night, weekends, your birthday, sleeping when you're away"),
+        ("time", "Time of day", "hello, morning, lunch, late night, Mondays and Fridays, weekends, holidays, your birthday, the weather, stretch and water breaks, sleeping when you're away"),
         ("interact", "Petting", "pet it (hover in the card), poke it (click), it waves if you've been away"),
         ("fun", "Little moments", "yawns, grooming, curling up, and a hidden word"),
     };
@@ -422,7 +464,7 @@ public sealed class Companion : IDisposable
     {
         ["hi"] = 3, ["morning"] = 4, ["songchange"] = 2, ["idea"] = 3, ["done"] = 3, ["gift"] = 3.5, ["flex"] = 3.5,
         ["screenshot"] = 2, ["juggle"] = 3, ["poked"] = 1.2, ["grumpy"] = 3, ["wave"] = 3.5, ["reach"] = 1.5,
-        ["aihello"] = 2.8, ["tradehello"] = 2.8, ["writehello"] = 2.8, ["sheethello"] = 2.8, ["slidehello"] = 2.8, ["mailhello"] = 2.8, ["meow"] = 2.5, ["ping"] = 1.6, ["yawn"] = 2.5, ["coverears"] = 2.5, ["groom"] = 3, ["tilt"] = 3,
+        ["aihello"] = 2.8, ["tradehello"] = 2.8, ["writehello"] = 2.8, ["sheethello"] = 2.8, ["slidehello"] = 2.8, ["mailhello"] = 2.8, ["meow"] = 2.5, ["ping"] = 1.6, ["chatping"] = 2, ["callhello"] = 3, ["limitover"] = 5, ["limitwarn"] = 4, ["stretch"] = 6, ["water"] = 6, ["monday"] = 4, ["friday"] = 4, ["usb"] = 3, ["yawn"] = 2.5, ["coverears"] = 2.5, ["groom"] = 3, ["tilt"] = 3,
     };
 
     /// <summary>A short reaction (a gift when a download finishes, a checklist when something is done...).</summary>
@@ -495,6 +537,9 @@ public sealed class Companion : IDisposable
         bool idle = Features.IdleSeconds() > 180;
         if (_wasIdle && !idle) Pulse("hi"); // back from being away
         _wasIdle = idle;
+        // An hour at it without a break: a stretch, or some water, in turn.
+        if (idle) _activeSince = t;
+        else if (t - _activeSince > 3600 && _app.Kind is not ("game" or "meeting" or "video") && _w.FindActivity("call") == null) { _activeSince = t; Pulse(_breaks++ % 2 == 0 ? "stretch" : "water"); }
 
         // Ignored for two hours while you are busy elsewhere: a little wave.
         if (t - _lastNoticed > 2 * 3600 && t - _lastWave > 2 * 3600 && Features.IdleSeconds() < 60) { _lastWave = t; Pulse("wave"); }
@@ -530,11 +575,17 @@ public sealed class Companion : IDisposable
             ?? Try("sweat", hasBattery && !charging && level < 0.20f)
             ?? Try("dizzy", _w.Stats.Ram > 0.92f || _w.Stats.Cpu > 0.97f)
             ?? Try("hot", _cpuHotSince >= 0 && t - _cpuHotSince > 15)
+            ?? Try("limitsulk", AppLimits.Instance?.Over == true)
             ?? Try("gaming", app.Kind == "game")
             ?? Try("meeting", app.Kind == "meeting")
             ?? Try("building", _w.FindActivity("download") != null)
             ?? Try("focus", _w.FindActivity("focus") != null)
             ?? Try("popcorn", app.Kind == "video")
+            ?? Try("editing", app.Kind == "edit")
+            ?? Try("producing", app.Kind == "sound")
+            ?? Try("recording", app.Kind == "record")
+            ?? Try("sports", app.Kind == "sports")
+            ?? Try("studying", app.Kind == "study")
             ?? Try("trading", app.Kind == "trading")
             ?? Try("ai", app.Kind == "ai")
             ?? Try(typingFast ? "writefast" : "writing", app.Kind == "word")
@@ -547,18 +598,46 @@ public sealed class Companion : IDisposable
             ?? Try("music", media.IsPlaying)
             ?? Try(typingFast ? "typing" : "coding", app.Kind == "code")
             ?? Try("reading", app.Kind == "read")
+            ?? Try("drawing", app.Kind == "draw")
             ?? Try("typing", typingFast)
+            ?? Try("chatting", app.Kind == "chat")
+            ?? Try("shopping", app.Kind == "shop")
+            ?? Try("scrolling", app.Kind == "social")
+            ?? Try("files", app.Kind == "files")
             ?? Try("browsing", app.Kind == "browser")
             ?? Try("musicpaused", media.HasSession && t - _lastPlaying < 600)
             ?? Try("hungry", Pet.Hungry && DateTime.Now.Minute % 15 < 2)
+            ?? Try("stormy", Outside is { Code: >= 95 })
             ?? Try("rainy", _w.Sky == "rain")
             ?? Try("snowy", _w.Sky == "snow")
             ?? Try("latenight", DateTime.Now.Hour < 5)
             ?? Try("birthday", IsBirthday())
+            ?? Try(Holiday ?? "", Holiday != null)
+            ?? Try("toohot", OutsideC >= 36)
+            ?? Try("cold", OutsideC <= 5)
             ?? Try("lunch", DateTime.Now.TimeOfDay is var tod && tod >= new TimeSpan(12, 30, 0) && tod < new TimeSpan(14, 0, 0))
             ?? Try("weekend", DateTime.Now.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday)
             ?? "neutral";
     }
+
+    private double _activeSince;
+    private int _breaks;
+    private readonly List<double> _erased = new(), _switches = new();
+    private IntPtr _frontWindow;
+
+    private WeatherService.Now? Outside => _w.Weather.Current is { } w && (DateTime.Now - w.Fetched).TotalHours < 2 ? w : null;
+
+    /// <summary>How warm it is outside, in °C (mild when unknown).</summary>
+    private double OutsideC => Outside is { } w ? S.WeatherFahrenheit ? (w.Temp - 32) / 1.8 : w.Temp : 20;
+
+    private static string? Holiday => (DateTime.Now.Month, DateTime.Now.Day) switch
+    {
+        (12, >= 24 and <= 26) => "xmas",
+        (12, 31) or (1, 1) => "newyear",
+        (10, 31) => "spooky",
+        (2, 14) => "valentine",
+        _ => null,
+    };
 
     private bool IsBirthday() =>
         DateTime.TryParseExact(S.Birthday, "MM-dd", null, System.Globalization.DateTimeStyles.None, out var b) &&
@@ -606,12 +685,20 @@ public sealed class Companion : IDisposable
             var sb = new StringBuilder(256);
             GetWindowText(hwnd, sb, 256);
             var was = _app.Kind;
+            // Hopping between windows over and over.
+            if (hwnd != _frontWindow)
+            {
+                _frontWindow = hwnd;
+                _switches.RemoveAll(x => Now - x > 12);
+                _switches.Add(Now);
+                if (_switches.Count >= 8) { _switches.Clear(); Pulse("whoa"); }
+            }
             _app = (Classify(proc.name, proc.path, sb.ToString()), proc.name);
             // Opening an AI app or a trading app: a quick hello first.
             if (_app.Kind != was && _app.Kind == "ai") Pulse("aihello");
             if (_app.Kind != was && _app.Kind == "trading") Pulse("tradehello");
             // And opening Office: a hello to match.
-            if (_app.Kind != was && _app.Kind switch { "word" => "writehello", "excel" => "sheethello", "slides" => "slidehello", "mail" => "mailhello", _ => null } is { } hello)
+            if (_app.Kind != was && _app.Kind switch { "edit" => "edithello", "draw" => "drawhello", "sound" => "producehello", "chat" => "chathello", "shop" => "shophello", "social" => "scrollhello", "study" => "studyhello", "sports" => "sporthello", "game" => "gamehello", "code" => "codehello", "word" => "writehello", "excel" => "sheethello", "slides" => "slidehello", "mail" => "mailhello", _ => null } is { } hello)
                 Pulse(hello);
         }
         catch { }
@@ -647,6 +734,19 @@ public sealed class Companion : IDisposable
         "genshinimpact", "bgmi", "pubg", "tslgame", "cod", "fifa", "eafc", "rainbowsix",
     };
 
+    // Making things: video, pictures, music; and talking to people.
+    private static readonly HashSet<string> Editors = new() { "resolve", "afterfx", "adobe premiere pro", "premiere", "capcut", "filmora", "wondershare filmora", "vegas200", "vegas210", "kdenlive", "shotcut", "openshot-qt", "hitfilm", "lightworks", "avidmediacomposer", "clipchamp", "adobe media encoder", "olive-editor", "nuke", "fusion" };
+    private static readonly HashSet<string> Drawing = new() { "photoshop", "illustrator", "indesign", "lightroom", "figma", "blender", "gimp", "gimp-2.10", "gimp-3.0", "krita", "inkscape", "coreldrw", "mspaint", "paintdotnet", "clipstudiopaint", "sai", "sai2", "aseprite", "canva", "affinity", "affinity designer 2", "affinity photo 2", "sketchup", "autodesk sketchbook", "maya", "3dsmax", "cinema 4d", "acad", "zbrush", "adobe xd" };
+    private static readonly HashSet<string> Sound = new() { "fl64", "fl", "ableton live", "audacity", "reaper", "studio one", "cubase", "cubase14", "adobe audition", "bitwig studio", "protools", "reason", "musescore4", "cakewalk" };
+    private static readonly HashSet<string> Chat = new() { "discord", "whatsapp", "whatsapp.root", "telegram", "slack", "signal", "messenger", "viber", "wechat", "line", "instagram" };
+    private static readonly string[] Shops = { "amazon", "flipkart", "myntra", "meesho", "ajio", "ebay", "etsy", "aliexpress", "walmart", "nykaa", "zepto", "blinkit", "swiggy", "zomato" };
+    private static readonly string[] Social = { "instagram", "reddit", "/ x", "twitter", "facebook", "linkedin", "tiktok", "threads", "pinterest", "snapchat", "tumblr" };
+    private static readonly string[] Study = { "coursera", "udemy", "khan academy", "duolingo", "edx", "google classroom", "quizlet", "leetcode", "geeksforgeeks", "w3schools", "physics wallah", "unacademy", "wikipedia" };
+    private static readonly string[] Sport = { "cricbuzz", "espn", "cricinfo", "livescore", "formula 1", "f1 tv", "fancode", "sofascore" };
+
+    /// <summary>Whether a program (its file name and path, lower case) is a game.</summary>
+    internal static bool IsGame(string name, string path, string title) => Classify(name, path, title) == "game";
+
     private static string Classify(string name, string path, string title)
     {
         string tl = title.ToLowerInvariant();
@@ -654,6 +754,12 @@ public sealed class Companion : IDisposable
         if (path.Contains(@"steamapps\common") || path.Contains(@"\epic games\") || path.Contains(@"\riot games\") ||
             path.Contains(@"\xboxgames\") || path.Contains(@"\gog games\")) return "game";
         if (Meeting.Contains(name)) return "meeting";
+        if (Editors.Contains(name) || name.StartsWith("adobe premiere")) return "edit";
+        if (Drawing.Contains(name)) return "draw";
+        if (Sound.Contains(name) || name.StartsWith("ableton live")) return "sound";
+        if (name is "obs64" or "obs32" or "streamlabs obs") return "record";
+        if (Chat.Contains(name)) return "chat";
+        if (name == "explorer" && title.Length > 0 && title != "Program Manager") return "files";
         if (Trading.Contains(name) || (name is "terminal" or "terminal64" && !path.Contains("windowsapps")) || path.Contains("metatrader")) return "trading";
         if (Ai.Contains(name)) return "ai";
         if (Office.TryGetValue(name, out var office)) return office;
@@ -674,6 +780,12 @@ public sealed class Companion : IDisposable
             if (tl.Contains("google slides") || tl.Contains(".pptx") || tl.Contains("powerpoint")) return "slides";
             if (tl.Contains("gmail") || tl.Contains("outlook") || tl.Contains("inbox")) return "mail";
             if (tl.Contains("github") || tl.Contains("stack overflow") || tl.Contains("codepen") || tl.Contains("replit")) return "code";
+            if (tl.Contains("figma") || tl.Contains("canva") || tl.Contains("photopea")) return "draw";
+            if (tl.Contains("whatsapp") || tl.Contains("discord") || tl.Contains("telegram") || tl.Contains("messenger")) return "chat";
+            if (Sport.Any(tl.Contains)) return "sports";
+            if (Study.Any(tl.Contains)) return "study";
+            if (Shops.Any(tl.Contains)) return "shop";
+            if (Social.Any(tl.Contains)) return "social";
             return "browser";
         }
         return "";
@@ -724,6 +836,13 @@ public sealed class Companion : IDisposable
         {
             int vk = Marshal.ReadInt32(lParam);
             _keys[_keyCount++ % _keys.Length] = Now;
+            if (vk == 0x08)
+            {
+                // Backspace, again and again: rubbing a lot out.
+                _erased.RemoveAll(x => Now - x > 4);
+                _erased.Add(Now);
+                if (_erased.Count >= 14) { _erased.Clear(); Pulse("oops"); }
+            }
             if (vk == 0x2C) { LastPrintScreen = DateTime.Now; Pulse("screenshot"); } // Print Screen
             if (vk is >= 'A' and <= 'Z')
             {

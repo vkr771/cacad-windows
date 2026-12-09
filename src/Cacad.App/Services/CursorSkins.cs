@@ -7,11 +7,12 @@ namespace Cacad;
 /// help and unavailable), saves them as real Windows cursors (.cur, and .ani for the spinning ones) and swaps them in
 /// with SetSystemCursor. That only lasts for this sign-in: turning the skin off, quitting cacad or signing out gives
 /// the user's own cursors back. The text beam and the resize arrows are left as Windows draws them.</summary>
-public static class CursorSkins
+public static partial class CursorSkins
 {
     public static readonly (string Id, string Name)[] All =
     {
         ("", "Windows"), ("soft", "Soft"), ("sharp", "Sharp"), ("neon", "Neon"), ("chrome", "Chrome"), ("puffy", "Puffy"), ("bolt", "Bolt"), ("thorn", "Thorn"), ("sword", "Sword"),
+        ("glass", "Glass"), ("pixel", "Pixel"), ("dots", "Dot matrix"), ("plane", "Paper plane"), ("ink", "Ink"), ("blueprint", "Blueprint"), ("feather", "Feather"),
     };
 
     private enum Role { Arrow, Hand, Wait, Working, Help, No }
@@ -87,6 +88,7 @@ public static class CursorSkins
         c.Scale(size / 32f);
         float spin = frame * 360f / Frames;
         if (skin == "sword") hot = Sword(c, role, spin);
+        else if (MoreSkins.Contains(skin)) hot = More(c, skin, role, spin);
         else hot = Vector(c, skin, role, spin);
         c.Flush();
         return bmp;

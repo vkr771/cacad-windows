@@ -85,10 +85,33 @@ public sealed partial class IslandWindow : Form, IIslandHost
     public TaskbarStyler? Taskbar { get; private set; }
     public Theme CurrentTheme => _theme;
 
+    private ScreenTime? _screenTime;
+    private Calls? _calls;
+    private AppLimits? _limits;
+    private GameStrip? _gameStrip;
+
+    /// <summary>The Widgets tab's to-do list made way for screen time: whatever was on it moves to Notes, as checkboxes.</summary>
+    private void MoveTodosToNotes()
+    {
+        if (Settings.Todos.Count == 0) return;
+        try
+        {
+            string path = Path.Combine(SettingsStore.DataDir, "notes.md");
+            var lines = File.Exists(path) ? File.ReadAllLines(path).ToList() : new List<string>();
+            lines.Add("# To do");
+            lines.AddRange(Settings.Todos.Select(t => $"- [{(t.Done ? "x" : " ")}] {t.Text}"));
+            File.WriteAllLines(path, lines);
+            Settings.Todos.Clear();
+            Settings.Save();
+        }
+        catch { /* still in the settings: next start tries again */ }
+    }
+
     public IslandWindow(SettingsStore settings)
     {
         Instance = this;
         Settings = settings;
+        if (settings.ToggleKey != "ctrl-alt-n") settings.ToggleKey = "alt-x";
         settings.PillClockStyle = ClockFaces.Normalize(settings.PillClockStyle);
         if (settings.ThemeId == "wallpaper") settings.ThemeId = "custom";
         settings.ThemeId = Themes.Renamed(settings.ThemeId) ?? "black";
@@ -99,6 +122,7 @@ public sealed partial class IslandWindow : Form, IIslandHost
         ClockFaces.Weather = () => Weather.Current;
         _theme = Themes.Get(settings.ThemeId);
 
+        MoveTodosToNotes();
         _panels = new List<IslandPanel>
         {
             new MusicPanel(this),
@@ -107,6 +131,7 @@ public sealed partial class IslandWindow : Form, IIslandHost
             new WeatherPanel(this),
             new ShelfPanel(this),
             new ClipboardPanel(this),
+            new CallPanel(this),
             new NotificationsPanel(this),
             new NotesPanel(this),
             new WidgetsPanel(this),
@@ -319,11 +344,11 @@ public sealed partial class IslandWindow : Form, IIslandHost
     /// same face the pill was showing. Any other tab the user was on (shelf, clipboard…) is kept.</summary>
     private void OpenFromPill()
     {
-        IslandPanel? match = Media.IsPlaying ? _panels.FirstOrDefault(p => p is MusicPanel)
+        IslandPanel? match = Calls.Instance?.Active == true ? _panels.FirstOrDefault(p => p is CallPanel) : Media.IsPlaying ? _panels.FirstOrDefault(p => p is MusicPanel)
             : Settings.ShowClock ? _panels.FirstOrDefault(p => p is ClockPanel) : null;
         // A tab that is gone (Lyrics, once the music stops) gives way too.
         if (!_shown.Visible) match ??= _panels[0];
-        if (match != null && (_shown is MusicPanel || _shown is ClockPanel || !_shown.Visible) && match != _shown)
+        if (match != null && (_shown is MusicPanel or ClockPanel || !_shown.Visible || match is CallPanel) && match != _shown)
             _panel = _shown = match; // the card is closed, so swap without a fade
         SetMode(Mode.Card);
     }
@@ -438,6 +463,10 @@ public sealed partial class IslandWindow : Form, IIslandHost
         Peeks = new SystemPeeks(this);
         WatchForeground();
         Companion = new Companion(this);
+        _screenTime ??= new ScreenTime(Settings);
+        _calls = new Calls(this);
+        _limits = new AppLimits(this);
+        _gameStrip = new GameStrip(this);
         Taskbar = new TaskbarStyler(this);
         Dock = new CacadDock(this);
         BeginInvoke(SyncBarPet);
@@ -458,7 +487,10 @@ public sealed partial class IslandWindow : Form, IIslandHost
         Native.UnregisterHotKey(Handle, Native.HOTKEY_TOGGLE);
         Native.UnregisterHotKey(Handle, Native.HOTKEY_SETTINGS);
         Native.UnregisterHotKey(Handle, Native.HOTKEY_MIC);
-        Native.RegisterHotKey(Handle, Native.HOTKEY_TOGGLE, ctrlAlt | noRepeat, 'N');
+        for (int id = Native.HOTKEY_MORE; id < Native.HOTKEY_MORE + MoreKeys.Length; id++) Native.UnregisterHotKey(Handle, id);
+        Native.RegisterHotKey(Handle, Native.HOTKEY_TOGGLE, (Settings.ToggleKey == "ctrl-alt-n" ? ctrlAlt : 0x0001) | noRepeat, Settings.ToggleKey == "ctrl-alt-n" ? 'N' : 'X');
+        if (Settings.MoreHotkeys)
+            for (int i = 0; i < MoreKeys.Length; i++) Native.RegisterHotKey(Handle, Native.HOTKEY_MORE + i, ctrlAlt | noRepeat, MoreKeys[i].Key);
         Native.RegisterHotKey(Handle, Native.HOTKEY_SETTINGS, ctrlAlt | noRepeat, 'S');
         if (Settings.MicMuteHotkey) Native.RegisterHotKey(Handle, Native.HOTKEY_MIC, ctrlAlt | noRepeat, 'M');
     }
@@ -471,9 +503,14 @@ public sealed partial class IslandWindow : Form, IIslandHost
         Native.UnregisterHotKey(Handle, Native.HOTKEY_TOGGLE);
         Native.UnregisterHotKey(Handle, Native.HOTKEY_SETTINGS);
         Native.UnregisterHotKey(Handle, Native.HOTKEY_MIC);
+        for (int id = Native.HOTKEY_MORE; id < Native.HOTKEY_MORE + MoreKeys.Length; id++) Native.UnregisterHotKey(Handle, id);
         Native.RemoveClipboardFormatListener(Handle);
         _vsync?.Dispose();
         _poll.Stop();
+        _calls?.Dispose();
+        _gameStrip?.Dispose();
+        _limits?.Dispose();
+        _screenTime?.Dispose();
         Features?.Dispose();
         Notifier?.Dispose();
         Peeks?.Dispose();
@@ -524,7 +561,8 @@ public sealed partial class IslandWindow : Form, IIslandHost
         // The real-sound visualizer listens only while the pill shows it.
         // (and on the card while the cover dances to the beat)
         bool listen = Media.IsPlaying && (!Hidden && (Settings.RealVisualizer && _mode != Mode.Card || Settings.CoverMotion == "beat" && _shown is MusicPanel)
-            || Settings.TaskbarPulse && Settings.TaskbarStyle != "default");
+            || Settings.TaskbarPulse && Settings.TaskbarStyle != "default"
+            || Settings.TaskbarDock && Settings.DockType == "modules");
         if (listen) Loopback.Start(); else Loopback.Stop();
         int minute = DateTime.Now.Minute;
         if (minute != _lastMinute) { _lastMinute = minute; Invalidate(); }
@@ -718,6 +756,12 @@ public sealed partial class IslandWindow : Form, IIslandHost
         bool inside = InsideIsland(p);
         _pointer = inside ? p : null;
         if (_captured) _shown.Drag(ToCard(p));
+        // A swipe in progress isn't a hold, and doesn't open the card on the way.
+        if (_swipeFrom is { } from && e.Button == MouseButtons.Left)
+        {
+            if (SKPoint.Distance(from, p) > 8) _longPress.Stop();
+            return;
+        }
 
         if (inside)
         {
@@ -752,7 +796,9 @@ public sealed partial class IslandWindow : Form, IIslandHost
     {
         base.OnMouseDown(e);
         var p = ToIsland(e.Location);
-        if (InsideIsland(p) && _mode != Mode.Card && e.Button == MouseButtons.Left) StartLongPress();
+        _swipeFrom = null;
+        if (InsideIsland(p) && _mode != Mode.Card && e.Button == MouseButtons.Left) { StartLongPress(); _swipeFrom = p; _enter.Stop(); }
+        else if (InsideIsland(p) && e.Button == MouseButtons.Left && HitTab(p) != null) _swipeFrom = p;
         if (!InsideIsland(p) || _mode != Mode.Card || HitTab(p) != null) return;
         _captured = _shown.Down(ToCard(p), e.Button);
         if (_captured) Capture = true;
@@ -774,7 +820,9 @@ public sealed partial class IslandWindow : Form, IIslandHost
             Invalidate();
             return;
         }
+        if (FinishSwipe(p, e.Button)) return;
         if (!InsideIsland(p)) return;
+        if (GestureClick(p, e.Button)) return;
 
         // Middle-click anywhere on the island: play or pause. (Hovering opens the card within the open delay, so
         // this has to work on the card too, or a middle-click on the pill would rarely land.)
@@ -799,6 +847,7 @@ public sealed partial class IslandWindow : Form, IIslandHost
                 act();
                 return;
             }
+            if (ActivityTakesClicks && e.Button == MouseButtons.Left && CurrentActivity?.ClickAt is { } at && at(ToActivity(p))) { Invalidate(); return; }
             if (ActivityTakesClicks && CurrentActivity?.Click is { } tap) { tap(); Invalidate(); return; }
             // Clicking the cat in the pill pokes it (three quick ones and it jumps down to the taskbar).
             if (CatHere && e.Button == MouseButtons.Left && _catPill.Contains(p))
@@ -841,6 +890,7 @@ public sealed partial class IslandWindow : Form, IIslandHost
     {
         base.OnMouseWheel(e);
         var p = ToIsland(PointToClient(Cursor.Position));
+        if (InsideIsland(p) && GestureWheel(e.Delta)) return;
         if (_mode == Mode.Card && InsideIsland(p))
         {
             if (p.Y <= 27)
@@ -971,6 +1021,7 @@ public sealed partial class IslandWindow : Form, IIslandHost
                 if (id == Native.HOTKEY_TOGGLE) ToggleVisibility();
                 else if (id == Native.HOTKEY_SETTINGS) SettingsForm.Instance?.ShowAndFocus();
                 else if (id == Native.HOTKEY_MIC) ToggleMic();
+                else if (id >= Native.HOTKEY_MORE && id < Native.HOTKEY_MORE + MoreKeys.Length) MoreKey(MoreKeys[id - Native.HOTKEY_MORE].Key);
                 return;
             case Native.WM_CACAD_SHOW_SETTINGS:
                 SettingsForm.Instance?.ShowAndFocus();
