@@ -39,6 +39,8 @@ public sealed class Pet
             case "focus": xp = 12; happy = 30; break;
             case "todo": xp = 4; happy = 10; break;
             case "timer": xp = 2; happy = 5; break;
+            case "snack": xp = 2; happy = 8; break;    // the companion counts these (a few a day)
+            case "play": xp = 1; happy = 3; break;
             case "pet":
                 string today = DateTime.Now.ToString("yyyy-MM-dd");
                 if (S.PetDay != today) { S.PetDay = today; S.PetPetsToday = 0; }
@@ -56,7 +58,7 @@ public sealed class Pet
         if (after > before)
         {
             var unlocked = CatArt.Outfits.Where(o => o.Level > before && o.Level <= after).Select(o => o.Name).ToArray();
-            string name = CatArt.Species.FirstOrDefault(s => s.Id == S.CompanionSpecies)?.Name ?? "Your companion";
+            string name = S.CompanionName.Trim().Length > 0 ? S.CompanionName.Trim() : CatArt.Species.FirstOrDefault(s => s.Id == S.CompanionSpecies)?.Name ?? "Your companion";
             _w.Toast("heart", unlocked.Length > 0 ? $"{name} reached level {after}! New outfits: {string.Join(", ", unlocked)}" : $"{name} reached level {after}!",
                 new SKColor(255, 120, 170), null, 5000);
             _w.Companion?.Pulse("flex");

@@ -39,7 +39,7 @@ internal sealed class InputDialog : Form
             var r = new RectangleF(Dpi.F(1), Dpi.F(1), _field.Width - Dpi.F(2), _field.Height - Dpi.F(2));
             using var path = Ui.Round(r, Dpi.F(11));
             using (var b = new SolidBrush(Color.FromArgb(40, 40, 46))) g.FillPath(b, path);
-            using (var pen = new Pen(PillButton.Mix(Color.FromArgb(56, 56, 64), Ui.Violet, _focus), Dpi.F(1 + _focus))) g.DrawPath(pen, path);
+            using (var pen = new Pen(PillButton.Mix(Color.FromArgb(56, 56, 64), Ui.Blue, _focus), Dpi.F(1 + _focus))) g.DrawPath(pen, path);
         };
         _box = new TextBox { BorderStyle = BorderStyle.None, BackColor = Color.FromArgb(40, 40, 46), ForeColor = Ui.Text, Font = Ui.Font(11f) };
         int bh = _box.PreferredHeight;

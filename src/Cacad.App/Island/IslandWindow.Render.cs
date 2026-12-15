@@ -21,7 +21,6 @@ public sealed partial class IslandWindow
     private GlassBackdrop? _glass;
     private readonly System.Windows.Forms.Timer _glassTimer = new() { Interval = 250 };
     private bool _glassWired;
-    private int _glassStill, _glassLooks;
 
     // ---------- surface ----------
 
@@ -75,10 +74,8 @@ public sealed partial class IslandWindow
             {
                 if (!_theme.IsGlass || Hidden) { _glassTimer.Stop(); return; }
                 RequestBackdrop();
-                // While nothing on the island moves, the screen behind is checked less often.
-                _glassStill = _vsync?.Running == true ? 0 : _glassStill + 1;
-                // C3E paces this by the island's shape and by whether the screen behind keeps coming back the same.
-                _glassTimer.Interval = C3E.GlassInterval(Volatile.Read(ref _shapeGen), _glass?.Unchanged ?? 0, _glassStill > 8);
+                // CX2 paces this by the island's shape and by whether the screen behind keeps coming back the same.
+                _glassTimer.Interval = CX2.GlassInterval(Volatile.Read(ref _shapeGen), _glass?.Unchanged ?? 0);
             };
         }
         if (_theme.IsGlass && !Hidden) { _glassTimer.Start(); RequestBackdrop(); } else _glassTimer.Stop();
@@ -91,7 +88,7 @@ public sealed partial class IslandWindow
         if (!_w.IsSettled || !_h.IsSettled || !_open.IsSettled || !_notch.IsSettled || !_fade.IsSettled) return;
         // Hand the worker this frame's alpha: where the island is, it must not film its own glass.
         int n = _bmpW * _bmpH;
-        var alpha = C3E.MaskBuffer(n);
+        var alpha = CX2.MaskBuffer(n);
         unsafe
         {
             byte* px = (byte*)_dibBits;
@@ -164,7 +161,7 @@ public sealed partial class IslandWindow
         RectangleF dirty;
         if (!_partial.IsEmpty && !_fullRedraw && !now.IsEmpty && now == _lastDirty)
         {
-            // Z3R: only the companion changed; redraw its patch (the island is where it was last frame).
+            // Only the companion changed; redraw its patch (the island is where it was last frame).
             dirty = RectangleF.Intersect(_partial, now);
         }
         else
@@ -241,7 +238,7 @@ public sealed partial class IslandWindow
         {
             c.Save();
             c.ClipPath(shape, SKClipOperation.Intersect, true);
-            if (!(_theme.Refract && DrawPrism(c, w, h, r, k))) DrawGlass(c, h, k);
+            if (!(_theme.Refract && CX2.Refract && DrawPrism(c, w, h, r, k))) DrawGlass(c, h, k);
             c.Restore();
         }
         else
@@ -258,7 +255,7 @@ public sealed partial class IslandWindow
             var island = SKRect.Create((BoxW / 2 - w / 2) * _scale, IslandTop * _scale, w * _scale, h * _scale);
             bool moving = !_w.IsSettled || !_h.IsSettled || !_open.IsSettled;
             double s0 = FrameStats.Now;
-            Surfaces.DrawBase(c, _theme, island, w, h, _scale, _t, SurfacePointer(w, h), k, moving);
+            Surfaces.DrawBase(c, _theme, island, w, h, _scale, _theme.Surface == "album" ? _t : CX2.SurfaceTime(_t), SurfacePointer(w, h), k, moving);
             if (FrameStats.On) FrameStats.Note($"surface {_theme.Surface}", FrameStats.Now - s0);
         }
         // The pill's content shares it with the cat: everything else moves right by the cat's slot.
@@ -284,7 +281,7 @@ public sealed partial class IslandWindow
             float besideX = slot / 2 - clockW / 2 - 7 - catW;
             float clockness = (1 - _musicK) * (1 - _activityK) * (1 - _toastK);
             float x = G.Lerp(leftX, Math.Max(leftX, besideX), clockness);
-            // Z3R: where the companion is (device pixels), for frames that redraw only it. Generous: whiskers,
+            // Where the companion is (device pixels), for frames that redraw only it. Generous: whiskers,
             // props, particles and a bubble all fit, top to bottom of the pill.
             float patchW = CatArt.Measure(Companion.Pose, CatPx) + 14;
             _catPatch = RectangleF.FromLTRB(MathF.Floor((BoxW / 2 + x - 6) * _scale), MathF.Floor(IslandTop * _scale),
@@ -313,9 +310,14 @@ public sealed partial class IslandWindow
             if (CatHere)
             {
                 // In the card the cat sits in the top-left corner, where you can pet it (hover) and poke it (click).
-                bool over = f.Pointer is { } pp && CatCardRect.Contains(pp);
+                // On the Chat tab it climbs down from the corner into the chat's header (and back up after).
+                _catDown = G.Ease(_catDown, _shown is ChatPanel ? 1 : 0, 9, dt);
+                if (Math.Abs(_catDown - (_shown is ChatPanel ? 1 : 0)) > 0.002f) Invalidate(); else _catDown = _shown is ChatPanel ? 1 : 0;
+                var (cx, cy, cs) = CatCardSpot;
+                bool over = f.Pointer is { } pp && CatCardNow.Contains(pp);
                 Companion.Hover(over);
-                CatArt.Draw(c, Companion.Pose, CatCardRect.Left + 4, CatCardRect.Top + 6, CatPx, openA, Companion.Time, Companion.Beat, Companion.Pop, Companion.Blink, Companion.EarTwitch, Settings.CompanionSpecies, Settings.CompanionSkin, Settings.CompanionStyle, Companion.Pet.OutfitId);
+                var pose = _catDown > 0.5f ? Companion.Pose with { Bubble = null, Side = null } : Companion.Pose;
+                CatArt.Draw(c, pose, cx, cy, cs, openA, Companion.Time, Companion.Beat, Companion.Pop, Companion.Blink, Companion.EarTwitch, Settings.CompanionSpecies, Settings.CompanionSkin, Settings.CompanionStyle, Companion.Pet.OutfitId);
             }
             if (contentA > 0.001f) _shown.Draw(f);
             c.Restore();
@@ -327,7 +329,7 @@ public sealed partial class IslandWindow
         c.ClipPath(shape, SKClipOperation.Intersect, true);
         using (var edge = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 2, Color = _theme.Edge })
         {
-            if (_theme.Refract && _glass?.Soft != null) PrismGlass.DrawRim(c, PrismGlass.For(_theme), shape, w, h, _notch.Value > 50);
+            if (_theme.Refract && CX2.Refract && _glass?.Soft != null) PrismGlass.DrawRim(c, PrismGlass.For(_theme), shape, w, h, _notch.Value > 50);
             else if (Surfaces.DrawRim(c, _theme, shape, w, h, _t)) { /* the surface lit its own rim */ }
             else if (_theme.IsGlass)
             {
@@ -343,11 +345,34 @@ public sealed partial class IslandWindow
 
     /// <summary>The cat's corner in the open card (card DIPs), clear of the centred tab strip.</summary>
     private static readonly SKRect CatCardRect = SKRect.Create(8, 0, 50, 26);
+    private float _catDown;   // 0: the companion in the card's corner; 1: down in the chat's header
+
+    /// <summary>Where the companion's head is drawn in the card right now (top-left, card DIPs) and how big.</summary>
+    private (float x, float y, float scale) CatCardSpot
+    {
+        get
+        {
+            var (hx, hy, hs) = ChatPanel.HeaderCat(FullChat);
+            float t = _catDown * _catDown * (3 - 2 * _catDown);
+            return (G.Lerp(CatCardRect.Left + 4, hx, t), G.Lerp(CatCardRect.Top + 6, hy, t), G.Lerp(CatPx, hs, t));
+        }
+    }
+
+    /// <summary>Where you can pet and poke it in the card right now.</summary>
+    private SKRect CatCardNow
+    {
+        get
+        {
+            var (x, y, s) = CatCardSpot;
+            return SKRect.Create(x - 4, y - 6, 50 * s / CatPx, 26 * s / CatPx);
+        }
+    }
 
     /// <summary>Where the pointer is across the island (0..1), easing toward it; a slow drift when it is away,
     /// so Titanium's sheen keeps moving a little on its own.</summary>
     private SKPoint SurfacePointer(float w, float h)
     {
+        if (CX2.Balanced) return new SKPoint(0.5f, 0.4f);
         float t = (float)_t;
         var target = _pointer is { } p
             ? new SKPoint(G.Clamp01((p.X + w / 2) / Math.Max(1, w)), G.Clamp01(p.Y / Math.Max(1, h)))
@@ -409,7 +434,7 @@ public sealed partial class IslandWindow
         if (ma > 0.003f)
         {
             var cover = SKRect.Create(L + 6, cy - 12, 24, 24);
-            if (Media.Art != null) _pillCover.Draw(c, Media.Art.Image, cover, 6, ma, Settings.CoverMotion, _t, Media.IsPlaying ? 1 : 0, Loopback.Level(0));
+            if (Media.Art != null) _pillCover.Draw(c, Media.Art.Image, cover, 6, ma, CX2.Cover(Settings.CoverMotion), _t, Media.IsPlaying ? 1 : 0, Loopback.Level(0));
             else
             {
                 G.Fill(c, cover, 6, G.White(0.12f * ma));

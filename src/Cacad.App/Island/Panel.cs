@@ -52,6 +52,14 @@ public interface IIslandHost
     void DragFilesOut(IReadOnlyList<string> files);
     /// <summary>Ask the user for a line of text (to-dos, reminders). Null when cancelled.</summary>
     string? Prompt(string title, string placeholder);
+    /// <summary>A rectangle in card DIPs, on the screen (device pixels): to lay a real control over the card.</summary>
+    Rectangle CardToScreen(SKRect r);
+    /// <summary>Full chat: the card pulled down into a tall, wide chat sheet.</summary>
+    bool FullChat { get; }
+    float FullChatHeight { get; }
+    void SetFullChat(bool on);
+    /// <summary>The card follows a pull on the chat (dy in DIPs, down positive); done: let go.</summary>
+    void PullChat(float dy, bool done);
 }
 
 public abstract class IslandPanel

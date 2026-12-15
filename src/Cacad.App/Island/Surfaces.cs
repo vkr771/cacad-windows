@@ -3,7 +3,7 @@
 namespace Cacad;
 
 /// <summary>Drawn materials for the island's surface: aurora, nebula, ocean, sunset, ember, obsidian, and the soft
-/// rosé, lavender and sakura. All are SkSL shaders rendered at reduced resolution (C3E renders their frames ahead of
+/// rosé, lavender and sakura. All are SkSL shaders rendered at reduced resolution (CX2 renders their frames ahead of
 /// time); nebula's stars are drawn crisp on top. Every surface is dark at heart so white content stays readable.</summary>
 public static class Surfaces
 {
@@ -290,10 +290,10 @@ half4 main(float2 fc) {
     public static double Interval(Theme t) => t.Surface switch
     {
         null => double.MaxValue,
-        "manga" => Manga.Interval,
-        "ascii" => AsciiSurface.Interval,
+        "manga" => CX2.Balanced ? double.MaxValue : Manga.Interval,   // its lines jitter at their own rate on purpose
+        "ascii" => CX2.Material(AsciiSurface.Interval),
         "album" => AlbumSurface.Interval(IslandWindow.Instance?.Time ?? 0),
-        _ => Defs.TryGetValue(t.Surface, out var d) ? d.Interval : double.MaxValue,
+        _ => Defs.TryGetValue(t.Surface, out var d) && d.Animated ? CX2.Material(d.Interval) : double.MaxValue,
     };
 
     // ---------- cached shader layer ----------
@@ -307,6 +307,43 @@ half4 main(float2 fc) {
     public static void DrawBase(SKCanvas c, Theme theme, SKRect island, float w, float h, float scale, double time, SKPoint pointer01, float open, bool moving)
     {
         string id = theme.Surface!;
+        if (!moving) CX2.SmallSurface = h < 60;
+        if (CX2.Balanced && !moving && id is not ("custom" or "album"))
+        {
+            // Balanced: surfaces hold still, so the finished picture is kept and simply put back.
+            var want = (id, (int)island.Left, (int)island.Top, (int)island.Width, (int)island.Height, (int)(open * 40));
+            if (_still == null || want != _stillKey)
+            {
+                _still?.Dispose();
+                _still = null;
+                using var s = SKSurface.Create(new SKImageInfo((int)Math.Ceiling(island.Right) + 2, (int)Math.Ceiling(island.Bottom) + 2, SKColorType.Bgra8888, SKAlphaType.Premul));
+                if (s != null)
+                {
+                    s.Canvas.SetMatrix(c.TotalMatrix);
+                    Paint(s.Canvas, theme, island, w, h, scale, time, pointer01, open, false);
+                    _still = s.Snapshot();
+                    _stillKey = want;
+                }
+            }
+            if (_still != null)
+            {
+                c.Save();
+                c.ResetMatrix();
+                c.DrawImage(_still, 0, 0);
+                c.Restore();
+                return;
+            }
+        }
+        else if (_still != null) { _still.Dispose(); _still = null; }
+        Paint(c, theme, island, w, h, scale, time, pointer01, open, moving);
+    }
+
+    private static SKImage? _still;
+    private static (string, int, int, int, int, int) _stillKey;
+
+    private static void Paint(SKCanvas c, Theme theme, SKRect island, float w, float h, float scale, double time, SKPoint pointer01, float open, bool moving)
+    {
+        string id = theme.Surface!;
         if (id == "custom") { CustomSurface.Draw(c, w, h); return; }
         if (id == "manga") { Manga.Draw(c, w, h, time, open); return; }
         if (id == "ascii") { AsciiSurface.Draw(c, w, h, scale, time, pointer01, open); return; }
@@ -314,20 +351,20 @@ half4 main(float2 fc) {
         var effect = Effect(id);
         if (effect != null && Defs.TryGetValue(id, out var def))
         {
-            int div = def.Div > 0 && !moving ? def.Div : def.Animated || moving ? 3 : 2;
+            int div = def.Div > 0 && !moving ? def.Div : moving ? 3 : def.Animated && !CX2.FineMaterial ? 3 : 2;
             // Animated layers change every frame; a still one only when its size does.
-            int frame = def.Animated ? (int)(time / def.Interval) : 0;
+            int frame = def.Animated && !CX2.Balanced ? (int)(time / CX2.Material(def.Interval)) : 0;
             var key = Key(id, (int)island.Left, (int)island.Top, (int)island.Width, (int)island.Height, div, frame, (int)(open * 40));
             if (_cached == null || key != _key)
             {
-                // C3E: a moving material's next frame is rendered on a worker; until it lands, the last frame stays
+                // A moving material's next frame is rendered on a worker; until it lands, the last frame stays
                 // up (same size and place only; a resize or the first frame renders here, so nothing ever stretches).
                 bool sameFrameShape = _cached != null && (_key.id, _key.x, _key.y, _key.w, _key.h, _key.div, _key.open) == (key.id, key.x, key.y, key.w, key.h, key.div, key.open);
-                if (C3E.On && def.Animated && sameFrameShape)
+                if (!CX2.Sync && def.Animated && !CX2.Balanced && sameFrameShape)
                 {
                     var t0 = time;
                     var shape = (key.id, key.x, key.y, key.w, key.h, key.div, key.open);
-                    var (ready, readyFrame) = C3E.Ahead(shape, _key.frame, frame, () => Render(effect, island, div, t0, pointer01, open));
+                    var (ready, readyFrame) = CX2.Ahead(shape, _key.frame, frame, () => Render(effect, island, div, t0, pointer01, open));
                     if (ready != null) { _cached?.Dispose(); _cached = ready; _key = key with { frame = readyFrame }; }
                 }
                 else
@@ -349,6 +386,34 @@ half4 main(float2 fc) {
 
         if (id == "nebula") Stars(c, w, h, time);
         if (id == "rain") Drops(c, w, h, time);
+    }
+
+    /// <summary>One frame of a surface over a picture <paramref name="w"/> x <paramref name="h"/> pixels, as an island
+    /// 1 / <paramref name="zoom"/> times that size would show it. Apart from the island's own frames: none of its caches are touched.</summary>
+    public static void Still(SKCanvas c, Theme theme, int w, int h, float scale, float zoom, double time)
+    {
+        string id = theme.Surface!;
+        float dw = w / (scale * zoom), dh = h / (scale * zoom);   // that island, in DIPs
+        var pointer = new SKPoint(0.5f + 0.38f * MathF.Sin((float)time * 0.21f), 0.5f + 0.3f * MathF.Cos((float)time * 0.17f));
+        if (Effect(id) is { } effect)
+        {
+            var island = SKRect.Create(0, 0, w / zoom, h / zoom);
+            using var img = Render(effect, island, 2, time, pointer, 0);
+            if (img != null) c.DrawImage(img, SKRect.Create(-2 * zoom, -2 * zoom, w + 4 * zoom, h + 4 * zoom), new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
+        }
+        c.Save();
+        c.Translate(w / 2f, 0);
+        c.Scale(scale * zoom);
+        switch (id)
+        {
+            case "custom": CustomSurface.Draw(c, dw, dh); break;
+            case "album": AlbumSurface.Preview(c, dw, dh); break;
+            case "manga": Manga.Draw(c, dw, dh, time, 0); break;
+            case "ascii": AsciiSurface.Draw(c, dw, dh, scale, time, new SKPoint(-1, -1), 0); break;
+            case "nebula": Stars(c, dw, dh, time); break;
+            case "rain": Drops(c, dw, dh, time); break;
+        }
+        c.Restore();
     }
 
     private static SKImage? Render(SKRuntimeEffect effect, SKRect island, int div, double time, SKPoint pointer01, float open)

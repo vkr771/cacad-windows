@@ -2,7 +2,7 @@ using SkiaSharp;
 
 namespace Cacad;
 
-/// <summary>Art styles for the animal companions. Pixel is the original grid art; the others draw the same animals
+/// <summary>Art styles for the animal companions. Pixel has its own file; the others draw the same animals
 /// smooth, in grid units on the same 16 x 11 footprint, so every pose, prop, bubble and hat still fits:
 ///  - Toon: a flat ink silhouette, head and neck in one shape, tall pointed ears, big round white eyes with small
 ///    upright pupils, a tiny pale nose, long hairline whiskers and (mostly) no mouth. The eyes do all the acting.

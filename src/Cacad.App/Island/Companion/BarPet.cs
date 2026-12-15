@@ -19,10 +19,14 @@ internal sealed class BarPet : Form
     private readonly Random _rng = new();
     private double _last;
 
-    private enum State { Fall, Land, Live, Leave }
+    private enum State { Fall, Land, Live, Leave, Drag }
     private State _state;
     private float _x, _y, _vy, _px, _pxFrom, _pxTo;          // head top-left on screen, fall speed, cell size (device px)
-    private float _fallFrom;
+    private float _fallFrom, _vx, _dragVx, _dragVy, _swing;
+    private bool _softLand, _downPending, _dragged;
+    private Point _downAt;
+    private double _dragFrom;
+    private Toy? _toy;
     private float _hop;                                       // 0..1 through the current hop
     private float _targetX;
     private double _stateAt, _nextWander, _lastPaint = -9, _pokedAt = -9;
@@ -33,7 +37,7 @@ internal sealed class BarPet : Form
     private int _bw, _bh;
     private bool _gone;
 
-    public BarPet(IslandWindow w, PointF? from, float islandPx)
+    public BarPet(IslandWindow w, PointF? from, float islandPx, bool drag = false)
     {
         _w = w;
         FormBorderStyle = FormBorderStyle.None;
@@ -59,6 +63,15 @@ internal sealed class BarPet : Form
             _x = Screen.PrimaryScreen!.Bounds.Left + Screen.PrimaryScreen.Bounds.Width * 0.62f;
             _y = Ground - CatArt.BodyRows * _px;
             _state = State.Live;
+        }
+        if (drag)
+        {
+            // Pulled out of the notch: it's in your hand already.
+            _px = _pxFrom = _pxTo;
+            var cur = Cursor.Position;
+            _x = cur.X - HeadW / 2; _y = cur.Y - 1.5f * _px;
+            _state = State.Drag;
+            _dragFrom = Now;
         }
         _targetX = _x;
         _stateAt = Now;
@@ -146,10 +159,39 @@ internal sealed class BarPet : Form
 
         switch (_state)
         {
+            case State.Drag:
+            {
+                // Held by the scruff: it hangs from the pointer, swinging as you move it and kicking its legs.
+                var cur = Cursor.Position;
+                float tx = cur.X - HeadW / 2, ty = cur.Y - 1.5f * _px;
+                _dragVx += ((tx - _x) / (float)dt - _dragVx) * 0.35f;
+                _dragVy += ((ty - _y) / (float)dt - _dragVy) * 0.35f;
+                _x = tx; _y = ty;
+                float aim = Math.Clamp(-_dragVx / (25 * s), -38, 38);
+                _swing += (aim - _swing) * Math.Min(1, (float)dt * 9);
+                _walk = (_walk + (float)dt * 3.2f) % 1;
+                if (!LeftDown())
+                {
+                    // Let go: it drops (or flies, if you flung it).
+                    _state = State.Fall;
+                    _vx = Math.Clamp(_dragVx, -1800 * s, 1800 * s);
+                    _vy = Math.Clamp(_dragVy, -1600 * s, 1400 * s);
+                    _fallFrom = _y;
+                    _pxFrom = _px = _pxTo;
+                    _swing = 0;
+                    _stateAt = now;
+                }
+                moving = true;
+                break;
+            }
             case State.Fall:
             {
                 _vy += 2600 * s * (float)dt;
                 _y += _vy * (float)dt;
+                _x += _vx * (float)dt;
+                _vx *= 1 - Math.Min(1, (float)dt * 0.8f);
+                if (_x < scr.Left) { _x = scr.Left; _vx = MathF.Abs(_vx) * 0.5f; }
+                if (_x + HeadW > scr.Right) { _x = scr.Right - HeadW; _vx = -MathF.Abs(_vx) * 0.5f; }
                 // It steers as it falls, onto the taskbar wherever it is (the side dock, the orb in the corner).
                 if (Surface(_x + HeadW / 2, out _, out float fl, out float fr))
                 {
@@ -165,6 +207,8 @@ internal sealed class BarPet : Form
                     _gy = ground;
                     _px = _pxTo;
                     _squash.Velocity = -Math.Min(14, _vy / (300 * s));   // splat
+                    _softLand = _vy < 1100 * s;                           // set down gently: no dizzy spell
+                    _vx = 0;
                     _state = State.Land;
                     _stateAt = now;
                 }
@@ -172,7 +216,7 @@ internal sealed class BarPet : Form
                 break;
             }
             case State.Land:
-                if (now - _stateAt > 1.1) { _state = State.Live; _stateAt = now; C?.Pulse("tilt"); }
+                if (now - _stateAt > (_softLand ? 0.35 : 1.1)) { _state = State.Live; _stateAt = now; if (!_softLand) C?.Pulse("tilt"); }
                 break;
             case State.Live:
                 moving |= Live(now, (float)dt, scr, ground);
@@ -186,10 +230,21 @@ internal sealed class BarPet : Form
                 break;
         }
 
+        if (_toy is { IsDisposed: false } toy)
+        {
+            toy.Step(Toy.Clock, (float)dt, x => GroundAt(x, out _, out _), scr);
+            moving = true;
+            // A ball brought back and left alone a while, or a forgotten snack: put away.
+            if (toy.Landed && !toy.Held && !toy.Carried && Toy.Clock - toy.Since > (toy.Brought ? 30 : 60)) { toy.Dispose(); _toy = null; }
+        }
+        else _toy = null;
         // The island no longer draws the cat, so the blinks and moods are kept going from here.
         C?.Tick();
         // Blinks, moods and particles want a steady trickle of frames even at rest.
         double every = moving ? 0 : C?.Interval ?? 0.1;
+        // Balanced: 30 frames a second while it moves, and only a look now and then while it sits.
+        int tick = CX2.Check(15, moving ? 30 : 60);
+        if (_timer.Interval != tick) _timer.Interval = tick;
         if (now - _lastPaint < every - 0.004) return;
         _lastPaint = now;
         Paint(now);
@@ -210,8 +265,12 @@ internal sealed class BarPet : Form
         }
         float g = GroundAt(_x + HeadW / 2, out float l, out float r);
         float lo = l - HeadW / 2, hi = Math.Max(lo, r - HeadW / 2);
+        Pointing(now);
+        bool chasing = Chase(now, g);
+        bool dancing = C?.Pose.Motion == "dance";
         // Just poked: it stays put a moment (so three quick clicks land on it).
-        if (now - _pokedAt < 2) _targetX = _x;
+        if (chasing) { }
+        else if (now - _pokedAt < 2 || dancing) _targetX = _x;
         else if (!away)
         {
             if (CacadDock.Instance?.ActiveAppX() is { } ax) _targetX = ax - HeadW / 2;
@@ -226,7 +285,7 @@ internal sealed class BarPet : Form
         _walking = Math.Abs(d) > 2 * s;
         if (_walking)
         {
-            float speed = Math.Clamp(Math.Abs(d) * 2.5f, 30 * s, 110 * s);
+            float speed = Math.Clamp(Math.Abs(d) * 2.5f, 30 * s, chasing ? 200 * s : 110 * s);
             float mv = Math.Min(Math.Abs(d), speed * dt);
             _x += Math.Sign(d) * mv;
             _walk = (_walk + mv / (7 * _px)) % 1;
@@ -256,7 +315,10 @@ internal sealed class BarPet : Form
             case State.Fall: return new CatPose(CatFace.Surprised, Worn: "pawsup");
             case State.Land: return new CatPose(CatFace.Spiral, Particles: now - _stateAt < 0.9 ? "sparkles" : null);
             case State.Leave: return new CatPose(CatFace.Happy, Worn: "pawsup");
+            case State.Drag: return new CatPose(now - _dragFrom < 0.6 ? CatFace.Surprised : CatFace.Happy, Bubble: MathF.Abs(_dragVx) > 900 * Scale ? "wheee" : null);
         }
+        if (_state == State.Land && _softLand) return new CatPose(CatFace.Happy);
+        if (_toy is { Carried: true }) return new CatPose(CatFace.Happy, Side: "ball");
         if (now - _pokedAt < 1.2) return mood;
         if (IdleSeconds() > 120) return new CatPose(CatFace.Closed, Motion: "ball", Particles: "zzz");
         // A hop is no time for a speech bubble or a jump on top of a jump.
@@ -291,6 +353,36 @@ internal sealed class BarPet : Form
         float sx = 1 - 0.18f * q, sy = 1 + 0.18f * q;
         if (_state == State.Fall) { sx = 0.92f; sy = 1.1f; }
         c.Save();
+        float walk = _walking ? _walk : -1;
+        if (_state == State.Drag)
+        {
+            // Hanging from the scruff, swinging; legs kicking, front paws flailing.
+            c.RotateDegrees(_swing + MathF.Sin((float)now * 4.5f) * 5, hx + HeadW / 2, hy + 1.5f * _px);
+            walk = _walk;
+            CatArt.ArmsUp = 0.55f;
+            CatArt.ArmWaveL = MathF.Sin((float)now * 15);
+            CatArt.ArmWaveR = MathF.Sin((float)now * 15 + 2);
+        }
+        else if (!Curled && pose.Motion == "dance")
+        {
+            // Dancing with its whole body: the dance moves it all, about its feet; the paws step to the beat and,
+            // on the second half of each eight, wave in the air.
+            CatArt.Dance(_px, out float ddx, out float ddy, out float drot, out float dsx, out float dsy);
+            float pivot = Math.Abs(drot) > 40 ? hy + Tall / 2 : hy + Tall;   // a flip turns about its middle
+            c.Translate(hx + HeadW / 2 + ddx, pivot + ddy);
+            c.RotateDegrees(drot);
+            c.Scale(dsx, dsy);
+            c.Translate(-(hx + HeadW / 2), -pivot);
+            double beat = CatArt.DanceBeat;
+            int n = (int)Math.Floor(beat);
+            if (CatArt.DanceMove != "sway") walk = (float)(beat * 0.5 % 1);
+            bool wave = n % 8 >= 4 || CatArt.DanceMove == "bang";
+            CatArt.ArmsUp = wave ? 1 : 0;
+            CatArt.ArmWaveL = MathF.Sin((float)beat * MathF.PI);
+            CatArt.ArmWaveR = CatArt.DanceMove == "bang" ? CatArt.ArmWaveL : -CatArt.ArmWaveL;
+            pose = pose with { Motion = "idle" };
+        }
+        else if (C?.Mood == "highfive") { CatArt.ArmsUp = 1; CatArt.ArmWaveL = -0.6f; CatArt.ArmWaveR = 0.6f; }
         // Bobbing to music and jumping move the whole pet now, not just its head off its body.
         if (!Curled && pose.Motion is "bob" or "jump")
         {
@@ -303,7 +395,8 @@ internal sealed class BarPet : Form
         var co = C;
         var set = _w.Settings;
         if (!Curled && pose.Motion != "ball")
-            CatArt.DrawBody(c, hx, hy, _px, 1, co?.Time ?? now, _walking ? _walk : -1, _dir, set.CompanionSpecies, set.CompanionSkin, set.CompanionStyle, co?.Pet.OutfitId);
+            CatArt.DrawBody(c, hx, hy, _px, 1, co?.Time ?? now, walk, _dir, set.CompanionSpecies, set.CompanionSkin, set.CompanionStyle, co?.Pet.OutfitId);
+        CatArt.ArmsUp = 0;
         CatArt.Draw(c, pose, hx, hy, _px, 1, co?.Time ?? now, co?.Beat ?? 0.5f, co?.Pop ?? 0, co?.Blink ?? false, co?.EarTwitch ?? false,
             set.CompanionSpecies, set.CompanionSkin, set.CompanionStyle, co?.Pet.OutfitId);
         c.Restore();
@@ -313,10 +406,19 @@ internal sealed class BarPet : Form
 
     // ================= clicks =================
 
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (e.Button == MouseButtons.Left && _state is State.Live or State.Land) { _downPending = true; _downAt = Cursor.Position; }
+    }
+
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
-        if (_state is State.Fall or State.Leave || C == null) return;
+        _downPending = false;
+        if (_dragged) { _dragged = false; return; }    // that was picking it up, not a poke
+        if (_state is State.Fall or State.Leave or State.Drag || C == null) return;
+        if (e.Button == MouseButtons.Right) { Menu(); return; }
         if (e.Button != MouseButtons.Left) return;
         _pokedAt = Now;
         if (C.Poke())
@@ -328,6 +430,91 @@ internal sealed class BarPet : Form
             return;
         }
         _squash.Velocity = 7;   // a startled little bounce
+    }
+
+    // ================= playing =================
+
+    [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
+
+    private static bool LeftDown()
+    {
+        // The primary button, wherever the pointer is (swapped buttons: the right one).
+        int vk = SystemInformation.MouseButtonsSwapped ? 0x02 : 0x01;
+        return (GetAsyncKeyState(vk) & 0x8000) != 0;
+    }
+
+    /// <summary>Where the pointer is: it leans toward it, a wiggle over it tickles, a steady swing nearby is a rhythm
+    /// to dance to, resting on it pets it; and pressing on it and pulling picks it up.</summary>
+    private void Pointing(double now)
+    {
+        if (C is not { } co) return;
+        var cur = Cursor.Position;
+        float s = Scale, cx = _x + HeadW / 2;
+        bool over = cur.X >= _x && cur.X <= _x + HeadW && cur.Y >= _y && cur.Y <= _y + Tall;
+        if (MathF.Abs(cur.X - cx) < 420 * s && MathF.Abs(cur.Y - (_y + Tall / 2)) < 260 * s)
+            co.Pointer((cur.X - cx) / s, cur.X / s, over);
+        co.Hover(over && !LeftDown());
+        if (_downPending)
+        {
+            if (!LeftDown()) _downPending = false;
+            else if (Math.Abs(cur.X - _downAt.X) + Math.Abs(cur.Y - _downAt.Y) > 6 * s)
+            {
+                _downPending = false;
+                _dragged = true;
+                _state = State.Drag;
+                _dragFrom = now;
+                _dragVx = _dragVy = 0;
+                _hop = 0;
+            }
+        }
+    }
+
+    /// <summary>Running after a toy: a ball it picks up and brings back to where it was thrown from, a snack it eats.
+    /// True while it's busy with one (it goes where the toy is, not where it would wander).</summary>
+    private bool Chase(double now, float ground)
+    {
+        if (_toy is not { IsDisposed: false } toy || toy.Held || C == null) return false;
+        float cx = _x + HeadW / 2;
+        if (toy.Carried)
+        {
+            _targetX = toy.Home - HeadW / 2;
+            if (MathF.Abs(cx - toy.Home) < 4 * Scale)
+            {
+                toy.Drop(Toy.Clock, cx + _dir * HeadW * 0.6f + HeadW * 0.55f, ground);
+                C.Played("fetch");
+                C.Pulse("highfive");
+            }
+            return true;
+        }
+        if (toy.Brought) return false;                 // it brought it back: your turn
+        if (!toy.Landed && toy.Y < ground - 60 * Scale) { _targetX = toy.X - HeadW / 2; return true; }
+        _targetX = toy.X - HeadW / 2;
+        if (MathF.Abs(cx - toy.X) < HeadW * 0.4f && MathF.Abs(toy.Vx) < 140 * Scale && toy.Y > ground - 30 * Scale)
+        {
+            if (toy.Kind == "ball") { toy.Carried = true; toy.Since = Toy.Clock; }
+            else { toy.Dispose(); _toy = null; C.Snack(); }
+        }
+        return true;
+    }
+
+    /// <summary>A ball or a snack in your hand, to throw or drop for it.</summary>
+    public void GiveToy(string kind)
+    {
+        _toy?.Dispose();
+        _toy = new Toy(kind, Scale) { Since = Toy.Clock };
+    }
+
+    private void Menu()
+    {
+        var menu = new ContextMenuStrip { Renderer = new DarkMenuRenderer(), ShowImageMargin = false, BackColor = Color.FromArgb(28, 28, 31), ForeColor = Color.FromArgb(239, 237, 232) };
+        var font = Fonts.UiFont(9.5f);
+        if (font != null) menu.Font = font;
+        menu.Items.Add("Throw a ball", null, (_, _) => GiveToy("ball"));
+        menu.Items.Add("Give a snack", null, (_, _) => GiveToy("snack"));
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Back to the notch", null, (_, _) => { if (_state == State.Live) { _state = State.Leave; _vy = -900 * Scale; _squash.Velocity = 6; } });
+        menu.Closed += (_, _) => BeginInvoke(menu.Dispose);
+        menu.Show(Cursor.Position);
     }
 
     private void Finish()
@@ -366,6 +553,8 @@ internal sealed class BarPet : Form
     protected override void Dispose(bool disposing)
     {
         _gone = true;
+        try { _toy?.Dispose(); } catch { }
+        _toy = null;
         _timer.Dispose();
         _surface?.Dispose();
         _surface = null;

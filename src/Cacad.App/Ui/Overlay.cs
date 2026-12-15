@@ -11,13 +11,19 @@ internal abstract class Overlay : Form
     private SKSurface? _surface;
     private int _bw, _bh;
 
-    protected Overlay(string title, bool clickThrough)
+    /// <summary>What it sits right behind (above everything, unless told otherwise) and how solid it is.</summary>
+    protected IntPtr After = new(-1);
+    protected float Alpha = 1;
+    private readonly bool _topMost;
+
+    protected Overlay(string title, bool clickThrough, bool topMost = true)
     {
+        _topMost = topMost;
         _clickThrough = clickThrough;
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
-        TopMost = true;
+        TopMost = topMost;
         Text = title;
         Bounds = new Rectangle(-4000, -4000, 8, 8);
     }
@@ -29,7 +35,7 @@ internal abstract class Overlay : Form
         get
         {
             var cp = base.CreateParams;
-            cp.ExStyle |= Native.WS_EX_LAYERED | Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE | Native.WS_EX_TOPMOST | (_clickThrough ? Native.WS_EX_TRANSPARENT : 0);
+            cp.ExStyle |= Native.WS_EX_LAYERED | Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE | (_topMost ? Native.WS_EX_TOPMOST : 0) | (_clickThrough ? Native.WS_EX_TRANSPARENT : 0);
             return cp;
         }
     }
@@ -55,11 +61,19 @@ internal abstract class Overlay : Form
         draw(_surface.Canvas);
         _surface.Canvas.Restore();
         _surface.Canvas.Flush();
-        CacadDock.SetWindowPos(Handle, new IntPtr(-1), r.X, r.Y, r.Width, r.Height, 0x10);
+        Shift(r, Alpha);
+    }
+
+    /// <summary>Moves what was last drawn, and (unless null) shows it at <paramref name="alpha"/>.</summary>
+    protected void Shift(Rectangle r, float? alpha)
+    {
+        CacadDock.SetWindowPos(Handle, After, r.X, r.Y, r.Width, r.Height, 0x10);
+        if (alpha is not { } a || _surface == null) return;
+        Alpha = a;
         var dst = new Native.POINT { X = r.X, Y = r.Y };
         var size = new Native.SIZE { Cx = _bw, Cy = _bh };
         var src = new Native.POINT();
-        var blend = new Native.BLENDFUNCTION { BlendOp = Native.AC_SRC_OVER, SourceConstantAlpha = 255, AlphaFormat = Native.AC_SRC_ALPHA };
+        var blend = new Native.BLENDFUNCTION { BlendOp = Native.AC_SRC_OVER, SourceConstantAlpha = (byte)Math.Clamp(a * 255, 0, 255), AlphaFormat = Native.AC_SRC_ALPHA };
         Native.UpdateLayeredWindow(Handle, IntPtr.Zero, ref dst, ref size, _memDC, ref src, 0, ref blend, Native.ULW_ALPHA);
     }
 

@@ -111,6 +111,9 @@ public sealed partial class IslandWindow : Form, IIslandHost
     {
         Instance = this;
         Settings = settings;
+        if (settings.PowerMode is not (CX2.Performance or CX2.BalancedMode)) settings.PowerMode = CX2.Suggested;
+        CX2.Use(settings.PowerMode);
+        CX2.Changed += () => { SetChecks(); CX2.Kick(); };
         if (settings.ToggleKey != "ctrl-alt-n") settings.ToggleKey = "alt-x";
         settings.PillClockStyle = ClockFaces.Normalize(settings.PillClockStyle);
         if (settings.ThemeId == "wallpaper") settings.ThemeId = "custom";
@@ -134,6 +137,7 @@ public sealed partial class IslandWindow : Form, IIslandHost
             new CallPanel(this),
             new NotificationsPanel(this),
             new NotesPanel(this),
+            new ChatPanel(this),
             new WidgetsPanel(this),
             new ControlsPanel(this),
             new LauncherPanel(this),
@@ -157,7 +161,7 @@ public sealed partial class IslandWindow : Form, IIslandHost
         Size = new Size(40, 40);
 
         // A tappable toast holds the pill closed: hovering it to tap must not open the card.
-        _enter.Tick += (_, _) => { _enter.Stop(); if (_pointer is { } at && !PokingCat(at) && _mode != Mode.Card && !(_mode == Mode.Toast && _toastAction != null) && !ActivityTakesClicks) OpenFromPill(); };
+        _enter.Tick += (_, _) => { _enter.Stop(); if (_pointer is { } at && !PokingCat(at) && _mode != Mode.Card && !(_mode == Mode.Toast && _toastAction != null) && Environment.TickCount64 > _dropQuiet && !ActivityTakesClicks) OpenFromPill(); };
         WireGestures();
         _leave.Tick += (_, _) => { _leave.Stop(); MaybeClose(); };
         _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); _toastAction = null; if (_mode == Mode.Toast) SetMode(Mode.Pill); };
@@ -171,8 +175,13 @@ public sealed partial class IslandWindow : Form, IIslandHost
         WireLyrics();
         _poll.Start();
         _hoverWatch.Tick += (_, _) => UiProfile.Time("hover", WatchHover);
+        SetChecks();
         _hoverWatch.Start();
     }
+
+    /// <summary>How often the pointer is looked for: hiding until hover needs it quick, otherwise it only catches a
+    /// "mouse left" that Windows dropped.</summary>
+    private void SetChecks() => _hoverWatch.Interval = Settings.HideUntilHover ? 50 : CX2.Check(50, 100);
 
     protected override CreateParams CreateParams
     {
@@ -203,10 +212,11 @@ public sealed partial class IslandWindow : Form, IIslandHost
         }
     }
     private float PillH => (float)Settings.PillHeight;
-    private float CardW => (float)Settings.CardWidth;
+    private float CardW => FullChat ? FullCardW : (float)Settings.CardWidth;
+    private float FullCardW => Math.Max((float)Settings.CardWidth, Math.Min(580, MonitorBounds.Width / Math.Max(1, _scale) - 80));
     private float Flare => (float)Settings.CornerFlare;
-    private float BoxW => CardW + 2 * (Flare + 10);
-    private float BoxH => _panels.Max(p => p.Height) + Math.Max(0, Settings.TopOffset) + 14;
+    private float BoxW => (_bigBox ? Math.Max(CardW, FullCardW) : CardW) + 2 * (Flare + 10);
+    private float BoxH => Math.Max(_panels.Max(p => p.Height), _bigBox ? FullChatHeight : 0) + Math.Max(0, Settings.TopOffset) + 14;
     private float Speed => Math.Clamp(Settings.AnimationSpeedPct, 25, 400) / 100f;
     private (double k, double c) Spec((double k, double c) s) => SpringSpec.Scaled(s, Speed);
 
@@ -239,23 +249,45 @@ public sealed partial class IslandWindow : Form, IIslandHost
 
     /// <summary>The pointer is on the cat in the pill just after poking it: hovering doesn't open the card then, or
     /// the card would open under the next poke and carry the cat off to its corner.</summary>
-    private bool PokingCat(SKPoint p) => CatHere && _catPill.Contains(p) && Environment.TickCount64 - _catPokedAt < 1500;
+    private bool PokingCat(SKPoint p) => CatHere && _catPill.Contains(p) && (Environment.TickCount64 - _catPokedAt < 1500 || Companion!.Rubbing);
+
+    private SKPoint? _catGrab;      // pressed on the cat: pulling it away picks it up
+    private bool _catDragged;       // ...and the release that follows isn't a click
+
+    /// <summary>The pointer on the island, for the companion: it leans toward it, a wiggle over it tickles, and a
+    /// steady swing is a rhythm it dances to.</summary>
+    private void CatPointer(SKPoint p)
+    {
+        if (!CatHere) return;
+        bool card = _mode == Mode.Card;
+        float mid = card ? -CardW / 2 + CatCardSpot.x + 8 * CatCardSpot.scale : _catPillAt.X + 8 * CatPx;
+        bool over = card ? CatCardNow.Contains(ToCard(p)) : _catPill.Contains(p);
+        Companion!.Pointer(p.X - mid, p.X, over);
+    }
+
+    /// <summary>A ball or a snack for the companion: down on the taskbar (it jumps down first if it's up here).</summary>
+    public void CompanionToy(string kind)
+    {
+        if (!Settings.Companion || Companion == null) return;
+        if (_barPet == null) DropCat(CatScreen(card: _mode == Mode.Card));
+        _barPet?.GiveToy(kind);
+    }
 
     /// <summary>The cat's head (top-left) on screen, in the card's corner or in the pill.</summary>
     private PointF CatScreen(bool card)
     {
-        SKPoint at = card ? new SKPoint(-CardW / 2 + CatCardRect.Left + 4, CatCardRect.Top + 6) : _catPillAt;
+        SKPoint at = card ? new SKPoint(-CardW / 2 + CatCardSpot.x, CatCardSpot.y) : _catPillAt;
         return new PointF(Left + (BoxW / 2 + at.X) * _scale, Top + (IslandTop + at.Y) * _scale);
     }
 
     /// <summary>Three quick clicks: the companion jumps off the notch and falls down to the taskbar.</summary>
-    private void DropCat(PointF from)
+    private void DropCat(PointF from, bool drag = false)
     {
         if (_barPet != null) return;
         Settings.CompanionOnBar = true;
         Settings.Save();
         if (_mode == Mode.Card) Collapse();
-        _barPet = new BarPet(this, from, CatPx * _scale);
+        _barPet = new BarPet(this, from, CatPx * _scale, drag);
         Invalidate();
     }
 
@@ -287,15 +319,14 @@ public sealed partial class IslandWindow : Form, IIslandHost
 
     public void ApplySettings()
     {
-        C3E.On = Settings.EngineC3E;
-        Z3R.On = Settings.EngineZ3R;
-        Z3R.Apply();
+        CX2.Use(Settings.PowerMode);
         _theme = Themes.Get(Settings.ThemeId);
         bool notch = Settings.Shape != "island";
         _notch.To(notch ? 100 : 0, Spec(SpringSpec.Close));
         _top.To(notch ? 0 : Settings.TopOffset, Spec(SpringSpec.Close));
         if (_mode == Mode.Pill) { _w.To(PillW, Spec(SpringSpec.Close)); _h.To(PillH, Spec(SpringSpec.Close)); }
         if (_mode == Mode.Card) { _w.To(CardW, Spec(SpringSpec.Open)); _h.To(_shown.Height, Spec(SpringSpec.Open)); }
+        SetChecks();
         UpdateGlassTimer();
         LayoutWindow();
         RegisterHotkeys();
@@ -327,6 +358,7 @@ public sealed partial class IslandWindow : Form, IIslandHost
                 _open.To(0, Spec(SpringSpec.Fade));
                 break;
             default:
+                if (FullChat) { FullChat = false; ShrinkSoon(); }
                 _w.To(PillW, Spec(SpringSpec.Close));
                 _h.To(PillH, Spec(SpringSpec.Close));
                 _open.To(0, Spec(SpringSpec.Fade));
@@ -356,6 +388,7 @@ public sealed partial class IslandWindow : Form, IIslandHost
     private void Choose(IslandPanel p)
     {
         if (p == _panel && p == _shown) return;
+        if (FullChat && p is not ChatPanel) SetFullChat(false);
         _panel = p;
         _fade.To(0, Spec(SpringSpec.Panel));
         Invalidate();
@@ -372,7 +405,7 @@ public sealed partial class IslandWindow : Form, IIslandHost
 
     private void MaybeClose()
     {
-        if (_mode == Mode.Card && _pointer == null && !_captured && _hold == 0 && !_dragOver)
+        if (_mode == Mode.Card && _pointer == null && !_captured && _hold == 0 && !_dragOver && !FullChat)
             SetMode(Mode.Pill);
     }
 
@@ -415,6 +448,73 @@ public sealed partial class IslandWindow : Form, IIslandHost
         if (_mode == Mode.Card) SetMode(Mode.Pill);
     }
 
+    // ---------- full chat ----------
+
+    /// <summary>The chat pulled down into a tall, wide sheet; it stays open until closed (the chevron, Esc, the
+    /// handle pushed back up, another tab, or the card closing).</summary>
+    public bool FullChat { get; private set; }
+    private bool _bigBox;                       // the window is sized for full chat (while pulling and animating too)
+    private System.Windows.Forms.Timer? _shrink;
+
+    public float FullChatHeight => Math.Max(420, MonitorBounds.Height / Math.Max(1, _scale) * 0.8f - Math.Max(0, Settings.TopOffset));
+
+    private void GrowBox()
+    {
+        _shrink?.Stop();
+        if (_bigBox) return;
+        _bigBox = true;
+        LayoutWindow();
+    }
+
+    /// <summary>Once the card has settled back, the window goes back to its usual size.</summary>
+    private void ShrinkSoon()
+    {
+        _shrink ??= new System.Windows.Forms.Timer { Interval = 900 };
+        _shrink.Tick -= OnShrink;
+        _shrink.Tick += OnShrink;
+        _shrink.Stop();
+        _shrink.Start();
+    }
+
+    private void OnShrink(object? sender, EventArgs e)
+    {
+        _shrink?.Stop();
+        if (FullChat || !_bigBox || _captured) return;
+        _bigBox = false;
+        LayoutWindow();
+    }
+
+    public void SetFullChat(bool on)
+    {
+        if (on && (_mode != Mode.Card || _shown is not ChatPanel)) return;
+        if (on) GrowBox();
+        FullChat = on;
+        _w.To(CardW, Spec(SpringSpec.Open));
+        _h.To(_shown.Height, Spec(SpringSpec.Open));
+        if (!on) ShrinkSoon();
+        Invalidate();
+    }
+
+    public void PullChat(float dy, bool done)
+    {
+        if (_mode != Mode.Card) return;
+        GrowBox();
+        float rest = _shown.Height;
+        if (done)
+        {
+            _h.To(rest, Spec(SpringSpec.Open));
+            if (!FullChat) ShrinkSoon();
+        }
+        else
+        {
+            // Rubber: follows the pointer down, resists the other way.
+            float stretch = dy > 0 ? (FullChat ? dy * 0.15f : dy * 0.8f) : dy * (FullChat ? 0.8f : 0.2f);
+            float h = Math.Clamp(rest + stretch, 200, Math.Max(rest, FullChatHeight));
+            _h.To(h, (900, 60));
+        }
+        Invalidate();
+    }
+
     public void Hold(bool hold)
     {
         _hold = Math.Max(0, _hold + (hold ? 1 : -1));
@@ -443,6 +543,12 @@ public sealed partial class IslandWindow : Form, IIslandHost
             _captured = false;
             Hold(false);
         }
+    }
+
+    public Rectangle CardToScreen(SKRect r)
+    {
+        float x = Left + (BoxW / 2 - CardW / 2 + r.Left) * _scale, y = Top + (IslandTop + r.Top) * _scale;
+        return new Rectangle((int)MathF.Round(x), (int)MathF.Round(y), (int)MathF.Round(r.Width * _scale), (int)MathF.Round(r.Height * _scale));
     }
 
     public string? Prompt(string title, string placeholder)
@@ -554,15 +660,18 @@ public sealed partial class IslandWindow : Form, IIslandHost
         Notifier?.Poll();
         if (_pollCount % 4 == 0) Media.Poll();
         PollLyrics();
-        // Z3R rests when nothing is going on, and wakes the moment anything is.
-        Z3R.Update(_pointer != null || _mode != Mode.Pill || Media.IsPlaying || CurrentActivity != null || _toastK > 0 || _captured);
+        // CX2 rests when nothing is going on, and wakes the moment anything is.
+        CX2.Update(_pointer != null || _mode != Mode.Pill || Media.IsPlaying || CurrentActivity != null || _toastK > 0 || _captured);
+        if (CX2.Resting) CacheCleaner.Poll(this);
         Weather.Poll(a => BeginInvoke(a));
         Companion?.Poll();
         // The real-sound visualizer listens only while the pill shows it.
         // (and on the card while the cover dances to the beat)
-        bool listen = Media.IsPlaying && (!Hidden && (Settings.RealVisualizer && _mode != Mode.Card || Settings.CoverMotion == "beat" && _shown is MusicPanel)
+        bool listen = CX2.Listen && Media.IsPlaying && (!Hidden && (Settings.RealVisualizer && _mode != Mode.Card || Settings.CoverMotion == "beat" && _shown is MusicPanel)
             || Settings.TaskbarPulse && Settings.TaskbarStyle != "default"
-            || Settings.TaskbarDock && Settings.DockType == "modules");
+            || Settings.TaskbarDock && Settings.DockType == "modules"
+            // the companion dancing to the beat
+            || Settings.Companion && Settings.CompanionDance);
         if (listen) Loopback.Start(); else Loopback.Stop();
         int minute = DateTime.Now.Minute;
         if (minute != _lastMinute) { _lastMinute = minute; Invalidate(); }
@@ -685,19 +794,19 @@ public sealed partial class IslandWindow : Form, IIslandHost
         {
             if (_mode == Mode.Card && _open.Value > 0.3)
             {
-                if (_shown.Animating) interval = _shown.FrameInterval;
-                if (_theme.Ambience != Ambience.None) interval = 0;
+                if (_shown.Animating) interval = CX2.Pace(_shown.FrameInterval);
+                if (_theme.Ambience != Ambience.None) interval = CX2.Pace(0);
             }
             else
             {
-                if (Media.IsPlaying) interval = 1 / 30.0; // the pill's visualizer
-                if (_musicK < 1 && Settings.ShowClock) interval = Math.Min(interval, _pillClock.Interval(Settings.PillClockStyle, false));
-                interval = Math.Min(interval, ActivityInterval);
+                if (Media.IsPlaying) interval = CX2.Visualizer; // the pill's visualizer
+                if (_musicK < 1 && Settings.ShowClock) interval = Math.Min(interval, CX2.Pace(_pillClock.Interval(Settings.PillClockStyle, false)));
+                interval = Math.Min(interval, CX2.Pace(ActivityInterval));
             }
             // A moving material (aurora, nebula, neon) animates at its own, modest rate.
             interval = Math.Min(interval, Surfaces.Interval(_theme));
         }
-        // Everything above needs the whole island; the companion alone needs only its own patch (Z3R).
+        // Everything above needs the whole island; the companion alone needs only its own patch.
         double fullInterval = interval;
         if (!Hidden && Settings.Companion && Companion != null) interval = Math.Min(interval, Companion.Interval);
 
@@ -706,13 +815,13 @@ public sealed partial class IslandWindow : Form, IIslandHost
         bool fullDue = _dirty || moving || now - _lastFullDraw >= fullInterval - 0.008;
         bool draw = fullDue || now - _lastDraw >= interval - 0.008;
         _dirty = false;
-        // Z3R: a companion-only frame on the resting pill redraws just the companion's patch.
-        _partial = !fullDue && Z3R.On && _mode == Mode.Pill && _toastK == 0 && !_catPatch.IsEmpty ? _catPatch : RectangleF.Empty;
+        // A companion-only frame on the resting pill redraws just the companion's patch.
+        _partial = !fullDue && _mode == Mode.Pill && _toastK == 0 && !_catPatch.IsEmpty ? _catPatch : RectangleF.Empty;
         if (draw)
         {
             _lastDraw = now;
             if (_partial.IsEmpty) _lastFullDraw = now;
-            Z3R.CountFrame(!_partial.IsEmpty);
+            CX2.CountFrame();
             if (FrameStats.On)
             {
                 double d0 = FrameStats.Now;
@@ -725,19 +834,19 @@ public sealed partial class IslandWindow : Form, IIslandHost
             else DrawAndPresent(dt);
         }
         if (!moving && !_dirty && interval == double.MaxValue) { _vsync?.Pause(); FrameStats.Idle(); }
-        else if (Z3R.On && !moving && !_dirty && interval >= 0.035 && _vsync != null)
+        else if (!moving && !_dirty && interval >= 0.035 && _vsync != null)
         {
-            // Z3R: nothing is in motion and the next frame is a while off (the companion's breath, a material's
+            // Nothing is in motion and the next frame is a while off (the companion's breath, a material's
             // step): stop the 60 Hz ticking and wake just before it is due, then draw on the next vsync as usual.
             double due = Math.Min(_lastDraw + interval, _lastFullDraw + fullInterval) - now - 0.012;
             _vsync.Pause();
-            Z3R.WakeIn(Math.Max(0.001, due), () => { if (_vsync != null && !_vsync.Running) { _lastFrame = _clock.Elapsed.TotalSeconds; _vsync.Run(); } }, this);
+            CX2.WakeIn(Math.Max(0.001, due), () => { if (_vsync != null && !_vsync.Running) { _lastFrame = _clock.Elapsed.TotalSeconds; _vsync.Run(); } }, this);
         }
     }
 
     private bool Hidden => _hiddenByToggle || _hiddenFullscreen;
     private double _lastFullDraw;
-    private RectangleF _partial, _catPatch;   // Z3R: this frame's patch (empty: whole island); where the companion sits
+    private RectangleF _partial, _catPatch;   // this frame's patch (empty: whole island); where the companion sits
 
     // ---------- input ----------
 
@@ -755,6 +864,20 @@ public sealed partial class IslandWindow : Form, IIslandHost
         var p = ToIsland(e.Location);
         bool inside = InsideIsland(p);
         _pointer = inside ? p : null;
+        // Pulling the cat away from where it sits: it's picked up, out of the island and into your hand.
+        if (_catGrab is { } grab && e.Button == MouseButtons.Left && CatHere && SKPoint.Distance(grab, p) > 9)
+        {
+            _catGrab = null;
+            _catDragged = true;
+            _captured = false;
+            _longPress.Stop();
+            _swipeFrom = null;
+            _enter.Stop();
+            Capture = false;
+            DropCat(PointF.Empty, drag: true);
+            return;
+        }
+        if (inside) CatPointer(p);
         if (_captured) _shown.Drag(ToCard(p));
         // A swipe in progress isn't a hold, and doesn't open the card on the way.
         if (_swipeFrom is { } from && e.Button == MouseButtons.Left)
@@ -797,6 +920,8 @@ public sealed partial class IslandWindow : Form, IIslandHost
         base.OnMouseDown(e);
         var p = ToIsland(e.Location);
         _swipeFrom = null;
+        _catDragged = false;
+        _catGrab = CatHere && e.Button == MouseButtons.Left && (_mode == Mode.Card ? CatCardNow.Contains(ToCard(p)) : _catPill.Contains(p)) ? p : null;
         if (InsideIsland(p) && _mode != Mode.Card && e.Button == MouseButtons.Left) { StartLongPress(); _swipeFrom = p; _enter.Stop(); }
         else if (InsideIsland(p) && e.Button == MouseButtons.Left && HitTab(p) != null) _swipeFrom = p;
         if (!InsideIsland(p) || _mode != Mode.Card || HitTab(p) != null) return;
@@ -811,6 +936,8 @@ public sealed partial class IslandWindow : Form, IIslandHost
     {
         base.OnMouseUp(e);
         var p = ToIsland(e.Location);
+        _catGrab = null;
+        if (_catDragged) { _catDragged = false; _longPress.Stop(); _swipeFrom = null; return; }
         if (_captured)
         {
             _captured = false;
@@ -867,7 +994,7 @@ public sealed partial class IslandWindow : Form, IIslandHost
         if (_longPressFired) { _longPressFired = false; return; }   // the hold already muted the mic
 
         // Poke the cat in the card's corner.
-        if (CatHere && CatCardRect.Contains(ToCard(p)))
+        if (CatHere && CatCardNow.Contains(ToCard(p)))
         {
             if (Companion!.Poke()) DropCat(CatScreen(card: true));
             Invalidate();
@@ -875,7 +1002,7 @@ public sealed partial class IslandWindow : Form, IIslandHost
         }
 
         var tab = HitTab(p);
-        if (tab == "gear") { Collapse(); SettingsForm.Instance?.ShowAndFocus(); return; }
+        if (tab == "gear") { Collapse(); SettingsForm.Open(); return; }
         if (tab != null)
         {
             if (e.Button == MouseButtons.Right) { ShowContextMenu(); return; }
@@ -918,52 +1045,6 @@ public sealed partial class IslandWindow : Form, IIslandHost
         }
     }
 
-    // ---------- drag and drop onto the island ----------
-
-    protected override void OnDragEnter(DragEventArgs e)
-    {
-        base.OnDragEnter(e);
-        if (e.Data?.GetDataPresent(DataFormats.FileDrop) != true) { e.Effect = DragDropEffects.None; return; }
-        Companion?.Pulse("reach");
-        e.Effect = DragDropEffects.Copy;
-        _dragOver = true;
-        _leave.Stop();
-        if (Settings.LocalSend) _ = LocalSend.Instance.Discover();
-        var shelf = _panels.First(p => p is ShelfPanel);
-        if (_mode != Mode.Card) { _panel = _shown = shelf; SetMode(Mode.Card); }
-        else Choose(shelf);
-    }
-
-    protected override void OnDragOver(DragEventArgs e)
-    {
-        base.OnDragOver(e);
-        e.Effect = e.Data?.GetDataPresent(DataFormats.FileDrop) == true ? DragDropEffects.Copy : DragDropEffects.None;
-        _shown.DragOver(ToCard(ToIsland(PointToClient(new Point(e.X, e.Y)))));
-        Invalidate();
-    }
-
-    protected override void OnDragLeave(EventArgs e)
-    {
-        base.OnDragLeave(e);
-        foreach (var panel in _panels) panel.DragOver(null);
-        _dragOver = false;
-        _pointer = null;
-        ScheduleClose();
-    }
-
-    protected override void OnDragDrop(DragEventArgs e)
-    {
-        base.OnDragDrop(e);
-        _dragOver = false;
-        if (e.Data?.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
-        {
-            var shelf = _panels.First(p => p is ShelfPanel);
-            shelf.Drop(files);
-            if (_shown != shelf) Choose(shelf);
-        }
-        foreach (var panel in _panels) panel.DragOver(null);
-    }
-
     // ---------- menu ----------
 
     public void ShowContextMenu()
@@ -985,8 +1066,14 @@ public sealed partial class IslandWindow : Form, IIslandHost
         if (FindActivity("stopwatch") == null) menu.Items.Add("Stopwatch", null, (_, _) => Features?.StartStopwatch());
         Features?.AddMenuItems(menu);
         menu.Items.Add("Pick a colour", null, (_, _) => Features?.PickColour());
+        if (Settings.Companion && Companion != null)
+        {
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("Throw a ball for your companion", null, (_, _) => CompanionToy("ball"));
+            menu.Items.Add("Give your companion a snack", null, (_, _) => CompanionToy("snack"));
+        }
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Settings…", null, (_, _) => SettingsForm.Instance?.ShowAndFocus());
+        menu.Items.Add("Settings…", null, (_, _) => SettingsForm.Open());
         menu.Items.Add(_hiddenByToggle ? "Show island" : "Hide island", null, (_, _) => ToggleVisibility());
         menu.Items.Add(_micMuted ? "Unmute microphone" : "Mute microphone", null, (_, _) => ToggleMic());
         menu.Items.Add(new ToolStripSeparator());
@@ -1019,17 +1106,17 @@ public sealed partial class IslandWindow : Form, IIslandHost
             case Native.WM_HOTKEY:
                 int id = m.WParam.ToInt32();
                 if (id == Native.HOTKEY_TOGGLE) ToggleVisibility();
-                else if (id == Native.HOTKEY_SETTINGS) SettingsForm.Instance?.ShowAndFocus();
+                else if (id == Native.HOTKEY_SETTINGS) SettingsForm.Open();
                 else if (id == Native.HOTKEY_MIC) ToggleMic();
                 else if (id >= Native.HOTKEY_MORE && id < Native.HOTKEY_MORE + MoreKeys.Length) MoreKey(MoreKeys[id - Native.HOTKEY_MORE].Key);
                 return;
             case Native.WM_CACAD_SHOW_SETTINGS:
-                SettingsForm.Instance?.ShowAndFocus();
+                SettingsForm.Open();
                 return;
             case (int)Native.WM_APP_TRAY:
                 long evt = m.LParam.ToInt64() & 0xFFFF;
                 if (evt == Native.WM_RBUTTONUP) ShowContextMenu();
-                else if (evt == 0x0203 || evt == 0x0202) SettingsForm.Instance?.ShowAndFocus();
+                else if (evt == 0x0203 || evt == 0x0202) SettingsForm.Open();
                 return;
             case VsyncPump.WM_FRAME:
                 try { UiProfile.Time("frame", OnFrame); }

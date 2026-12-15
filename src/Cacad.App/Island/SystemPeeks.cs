@@ -21,8 +21,9 @@ public sealed class SystemPeeks : IDisposable
     {
         _w = w;
         _timer.Tick += (_, _) => UiProfile.Time("peeks", Tick);
+        Pace();
         _timer.Start();
-        WatchBrightness();
+        CX2.Changed += Pace;
         NetworkChange.NetworkAddressChanged += (_, _) => _w.BeginInvoke(() => _netDue = DateTime.Now.AddSeconds(2));
         NetworkChange.NetworkAvailabilityChanged += (_, _) => _w.BeginInvoke(() => _netDue = DateTime.Now.AddSeconds(2));
         _net = NetName();
@@ -30,6 +31,15 @@ public sealed class SystemPeeks : IDisposable
         _drives = Drives();
         _w.Clipboard.Changed += OnClipboard;
         WatchScreenshotFolder();
+    }
+
+    /// <summary>Balanced checks less often, and leaves out the brightness bar: it keeps a part of Windows (WMI) running
+    /// in the background just to hear about brightness.</summary>
+    private void Pace()
+    {
+        _timer.Interval = CX2.Check(100, 250);
+        if (!CX2.Balanced && _brightWatch == null) WatchBrightness();
+        else if (CX2.Balanced && _brightWatch is { } b) { _brightWatch = null; Task.Run(() => { try { b.Stop(); b.Dispose(); } catch { } }); }
     }
 
     private int _tick;

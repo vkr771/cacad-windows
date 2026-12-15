@@ -33,14 +33,20 @@ internal sealed partial class DockWindow
         }
     }
 
-    /// <summary>How long a still frame stays up: the ones with something moving draw more often.</summary>
-    private double DotRest => Type switch
+    /// <summary>Seconds between frames for the types with something that moves by itself (never: for the rest). In
+    /// Balanced the field of dots holds still, and swells only as the cursor moves over it.</summary>
+    private double Ambient => Type switch
     {
-        "board" => DisplayMoves ? 1 / 14.0 : 0.5,
-        "dotfield" => _field.Value > 0.02 ? 1 / 45.0 : 1 / 14.0,
-        "modules" => Playing ? 1 / 24.0 : 0.5,
-        _ => 0.5,
+        "orb" => CX2.Balanced ? Never : CX2.Away ? 0.1 : 1 / 30.0,
+        "board" => !DisplayMoves ? Never : _displayGlides ? CX2.Balanced ? 1 / 10.0 : 1 / 30.0 : 1 / DisplaySpeed,
+        "dotfield" => CX2.Balanced ? Never : _field.Value > 0.02 ? 1 / 60.0 : CX2.Away ? 1 / 5.0 : 1 / 20.0,
+        "modules" => !Playing ? Never : CX2.Balanced ? 1 / 12.0 : 1 / 30.0,
+        _ => Never,
     };
+    private const double Never = 1e9;
+    /// <summary>Columns a second the LED display moves by.</summary>
+    private static double DisplaySpeed => CX2.Balanced ? 6 : 13;
+    private bool _displayGlides;
 
     // ---------- layout ----------
 
@@ -291,13 +297,12 @@ internal sealed partial class DockWindow
     // ---------- Halftone ----------
 
     private const int Grid = 15;
-    private static readonly Dictionary<SKImage, float[]> Halves = new();
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<SKImage, float[]> Halves = new();   // (gone with its icon)
 
     /// <summary>An icon as a grid of brightnesses (0 where there's nothing), stretched to use the whole range.</summary>
     private static float[] Half(SKImage img)
     {
         if (Halves.TryGetValue(img, out var hit)) return hit;
-        if (Halves.Count > 80) Halves.Clear();
         using var bmp = new SKBitmap(new SKImageInfo(Grid, Grid, SKColorType.Bgra8888, SKAlphaType.Premul));
         using (var c = new SKCanvas(bmp))
         {
@@ -316,7 +321,8 @@ internal sealed partial class DockWindow
         }
         for (int i = 0; i < v.Length; i++)
             v[i] = v[i] < 0 ? 0 : hi - lo < 0.08f ? 0.8f : 0.15f + 0.85f * (v[i] - lo) / (hi - lo);
-        return Halves[img] = v;
+        Halves.AddOrUpdate(img, v);
+        return v;
     }
 
     private static void Halftone(SKCanvas c, SKPaint p, CacadDock.App a, float cx, float cy, float size, float k, byte alpha)
@@ -348,7 +354,7 @@ internal sealed partial class DockWindow
         using (var bg = new SKPaint { Shader = shader })
             c.DrawRect(new SKRect(0, top, Width, bottom), bg);
         var cur = PointToClient(Cursor.Position);
-        float mx = cur.X, my = cur.Y, near = (float)_field.Value, t = (float)(_last % 3600), q = 9 * s;
+        float mx = cur.X, my = cur.Y, near = (float)_field.Value, t = (float)(CX2.SurfaceTime(_last) % 3600), q = 9 * s;
         float ax = double.IsNaN(_actX.Value) ? -999 : (float)_actX.Value, aa = (float)_actA.Value, ay = _roomH + _barH / 2f;
         float r1 = 52 * s, r2 = 34 * s;
         for (float y = bottom - q * 0.5f; y > top; y -= q)
@@ -451,7 +457,7 @@ internal sealed partial class DockWindow
         {
             using var font = WorldText.Font(text, box.Height * 0.48f, Fonts.Medium);
             float tw = WorldText.Measure(font, text), lap = tw + 30 * s, y = box.MidY + font.Size * 0.34f;
-            DisplayMoves = tw > box.Width - 12 * s;
+            DisplayMoves = _displayGlides = tw > box.Width - 12 * s;
             c.Save();
             c.ClipRect(box, SKClipOperation.Intersect, true);
             float x = DisplayMoves ? box.Left + 6 * s - (float)(_last * 26 * s % lap) : box.MidX - tw / 2;
@@ -466,7 +472,8 @@ internal sealed partial class DockWindow
         float x0 = box.MidX - (cols - 1) * pitch / 2, y0 = box.MidY - (rows - 1) * pitch / 2;
         var bits = Columns(text);
         DisplayMoves = bits.Length > cols;
-        int lapC = bits.Length + 9, shift = DisplayMoves ? (int)(_last * 13 % lapC) : 0, lead = DisplayMoves ? 0 : (cols - bits.Length) / 2;
+        _displayGlides = false;
+        int lapC = bits.Length + 9, shift = DisplayMoves ? (int)(_last * DisplaySpeed % lapC) : 0, lead = DisplayMoves ? 0 : (cols - bits.Length) / 2;
         for (int x = 0; x < cols; x++)
         {
             int at = DisplayMoves ? (x + shift) % lapC : x - lead;

@@ -25,7 +25,7 @@ public sealed class GlassBackdrop : IDisposable
     public SKImage? Soft { get; private set; }
     /// <summary>Bumps whenever a new backdrop is taken, so cached glass can tell it is stale.</summary>
     public int Version { get; private set; }
-    /// <summary>Captures in a row that found the screen behind unchanged (C3E backs off on these).</summary>
+    /// <summary>Captures in a row that found the screen behind unchanged (CX2 backs off on these).</summary>
     public int Unchanged { get; private set; }
 
     private int _forget;
@@ -116,7 +116,7 @@ public sealed class GlassBackdrop : IDisposable
         int now = (int)(Environment.TickCount64 / 1000);
         int cx = Math.Max(mon.Left, win.Left), cy = Math.Max(mon.Top, win.Top);
         int cx2 = Math.Min(mon.Right, win.Left + w), cy2 = Math.Min(mon.Bottom, win.Top + h);
-        // C3E: only the part that matters right now (window pixels); the rest keeps what it last saw.
+        // Only the part that matters right now (window pixels); the rest keeps what it last saw.
         if (focus is { } f && _seenAt != null)
         {
             cx = Math.Max(cx, win.Left + f.Left); cy = Math.Max(cy, win.Top + f.Top);

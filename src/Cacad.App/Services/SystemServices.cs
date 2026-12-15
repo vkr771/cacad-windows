@@ -198,6 +198,9 @@ public static class ShellImages
 {
     private static readonly Dictionary<string, SKImage?> Cache = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Forgets every picture; whoever still shows one keeps it, the rest is cleaned up.</summary>
+    public static void LetGo() => Cache.Clear();
+
     public static SKImage? Get(string path, int size = 96)
     {
         string key = path + "|" + size;

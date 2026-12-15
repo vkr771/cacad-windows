@@ -4,7 +4,6 @@ internal sealed class App : ApplicationContext
 {
     private readonly SettingsStore _settings;
     private readonly IslandWindow _island;
-    private readonly SettingsForm _settingsForm;
     private IntPtr _trayIcon = IntPtr.Zero;
 
     public App(bool updated = false)
@@ -14,7 +13,9 @@ internal sealed class App : ApplicationContext
         if (StartupRegistrar.IsEnabled) StartupRegistrar.SetEnabled(true);
 
         _island = new IslandWindow(_settings);
-        _settingsForm = new SettingsForm(_settings, _island);
+        SettingsForm.Make = () => new SettingsForm(_settings, _island);
+        // Performance has the window ready; Balanced builds it when it's opened, and lets go of it after.
+        if (!CX2.Balanced) SettingsForm.Ready();
         if (Environment.GetEnvironmentVariable("CACAD_PROMPT_TEST") is { Length: > 0 })
         {
             var ask = new System.Windows.Forms.Timer { Interval = 1500 };
@@ -24,7 +25,7 @@ internal sealed class App : ApplicationContext
         if (Environment.GetEnvironmentVariable("CACAD_SETTINGS_SHOTS") is { Length: > 0 } shots)
         {
             var go = new System.Windows.Forms.Timer { Interval = 1500 };
-            go.Tick += (_, _) => { go.Dispose(); _settingsForm.DevShots(shots); };
+            go.Tick += (_, _) => { go.Dispose(); SettingsForm.Ready().DevShots(shots); };
             go.Start();
         }
 

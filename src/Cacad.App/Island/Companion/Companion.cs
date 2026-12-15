@@ -9,7 +9,7 @@ namespace Cacad;
 /// take over for a moment, and runs the little life in it (blinks, ear twitches, a pop when its mood changes).
 /// No AI and nothing leaves the PC: it reads the foreground app's name and title, the music, the battery, the network
 /// and how fast you type (a count, never the keys, apart from spotting "meow").</summary>
-public sealed class Companion : IDisposable
+public sealed partial class Companion : IDisposable
 {
     private readonly IslandWindow _w;
     private SettingsStore S => _w.Settings;
@@ -43,6 +43,15 @@ public sealed class Companion : IDisposable
         ["neutral"] = ("", new(CatFace.Open)),
         // music
         ["music"] = ("music", new(CatFace.Happy, Worn: "headphones", Motion: "bob", Particles: "notes")),
+        // play
+        ["dancewithyou"] = ("interact", new(CatFace.Happy, Motion: "dance", Particles: "sparkles")),
+        ["giggle"] = ("interact", new(CatFace.Happy, Bubble: "hehe", Motion: "giggle", Particles: "sparkles")),
+        ["highfive"] = ("interact", new(CatFace.Happy, Side: "paw", Bubble: "high five!", Particles: "sparkles")),
+        ["sulk"] = ("interact", new(CatFace.Grumpy, Bubble: "hmph", Motion: "turn")),
+        ["forgive"] = ("interact", new(CatFace.Love, Bubble: "ok fine", Particles: "hearts")),
+        ["munch"] = ("interact", new(CatFace.Happy, Side: "fish", Motion: "munch", Particles: "hearts")),
+        ["trick"] = ("interact", new(CatFace.Happy, Motion: "flip", Particles: "sparkles")),
+        ["chat"] = ("interact", new(CatFace.Happy, Bubble: "...")),
         ["rainy"] = ("time", new(CatFace.Open, Side: "umbrella")),
         ["snowy"] = ("time", new(CatFace.Happy, Side: "snowflake")),
         ["hungry"] = ("interact", new(CatFace.Droopy, Bubble: "feed me?")),
@@ -132,7 +141,7 @@ public sealed class Companion : IDisposable
         ["dizzy"] = ("system", new(CatFace.Spiral, Side: "spiral", Motion: "wobble")),
         ["gift"] = ("system", new(CatFace.Happy, Side: "gift", Particles: "sparkles")),
         // time of day
-        ["hi"] = ("time", new(CatFace.Happy, Bubble: "Hi!")),
+        ["hi"] = ("time", new(CatFace.Happy, Bubble: "Hi{you}!")),
         ["ping"] = ("system", new(CatFace.Surprised, Side: "bang", Motion: "jump")),
         ["morning"] = ("time", new(CatFace.Yawn, Side: "sun", Motion: "tilt")),
         ["sleep"] = ("time", new(CatFace.Closed, Particles: "zzz")),
@@ -190,7 +199,7 @@ public sealed class Companion : IDisposable
     /// <summary>Dev hook: every drawn surface, as a pill and as a card, with a clock and lyric line on top.</summary>
     public static void SurfaceSheet(string path)
     {
-        C3E.On = false;
+        CX2.Sync = true;
         var themes = Themes.All.Where(t => t.Surface != null && t.Surface != "custom").ToArray();
         const float cw = 420, ch = 150, pw = 230, ph = 37;
         using var surface = SkiaSharp.SKSurface.Create(new SkiaSharp.SKImageInfo((int)(cw + pw + 60), (int)(themes.Length * (ch + 14) + 14)));
@@ -423,7 +432,18 @@ public sealed class Companion : IDisposable
     private string? _event;
     private double _eventUntil, _popAt = -9, _blinkAt, _blinkNext = 3, _twitchAt = -9, _twitchNext = 7;
 
-    public CatPose Pose => Moods[_shown].pose;
+    public CatPose Pose
+    {
+        get
+        {
+            var p = Moods[_shown].pose;
+            if (_shown == "chat") p = p with { Bubble = _chatText };
+            if (p.Bubble != null && p.Bubble.Contains("{you}")) p = p with { Bubble = p.Bubble.Replace("{you}", S.YourName.Trim().Length > 0 ? ", " + S.YourName.Trim() : "") };
+            // With a steady beat, the music moods dance instead of just bobbing.
+            if (p.Motion == "bob" && Dancing) p = p with { Motion = "dance" };
+            return p;
+        }
+    }
     public string Mood => _shown;
     public float Pop => (float)Math.Clamp(1 - (Now - _popAt) / 0.3, 0, 1);
     public bool Blink => Now - _blinkAt < 0.13;
@@ -431,7 +451,15 @@ public sealed class Companion : IDisposable
     public double Time => Now;
 
     /// <summary>How fast the cat needs frames: lively while it moves or just changed, calm otherwise.</summary>
-    public double Interval => Pop > 0 || Pose.Motion is "bob" or "jump" or "shake" or "wobble" or "type" || Pose.Particles != null ? 1 / 24.0 : 1 / 10.0;
+    public double Interval
+    {
+        get
+        {
+            var p = Pose;
+            return CX2.Companion(p.Motion is "dance" or "flip" or "giggle",
+                Pop > 0 || p.Motion is "bob" or "jump" or "shake" or "wobble" or "type" or "munch" || p.Particles != null || Math.Abs(CatArt.LookX - _lookTo) > 0.02f);
+        }
+    }
 
     /// <summary>Beat strength 0..1 for bobbing: the real bass when the visualizer hears it, a steady sway otherwise.</summary>
     public float Beat => _w.Loopback.Fresh ? _w.Loopback.Level(0) : 0.5f + 0.5f * MathF.Sin((float)Now * 4.2f);
@@ -449,7 +477,8 @@ public sealed class Companion : IDisposable
             ? Math.Clamp(Math.Max(_w.Loopback.Level(1), _w.Loopback.Level(2)) * 1.25f - 0.15f, 0, 1)
             : 0.5f + 0.5f * MathF.Sin((float)t * 7.3f) * MathF.Sin((float)t * 2.1f + 1);
         CatArt.SingOpen += (voice - CatArt.SingOpen) * 0.45f;
-        string want = _event ?? _mood;
+        TickPlay(t);
+        string want = _event ?? (Grooving && Allowed("dancewithyou") ? "dancewithyou" : _mood);
         if (want != _shown)
         {
             _shown = want;
@@ -465,6 +494,7 @@ public sealed class Companion : IDisposable
         ["hi"] = 3, ["morning"] = 4, ["songchange"] = 2, ["idea"] = 3, ["done"] = 3, ["gift"] = 3.5, ["flex"] = 3.5,
         ["screenshot"] = 2, ["juggle"] = 3, ["poked"] = 1.2, ["grumpy"] = 3, ["wave"] = 3.5, ["reach"] = 1.5,
         ["aihello"] = 2.8, ["tradehello"] = 2.8, ["writehello"] = 2.8, ["sheethello"] = 2.8, ["slidehello"] = 2.8, ["mailhello"] = 2.8, ["meow"] = 2.5, ["ping"] = 1.6, ["chatping"] = 2, ["callhello"] = 3, ["limitover"] = 5, ["limitwarn"] = 4, ["stretch"] = 6, ["water"] = 6, ["monday"] = 4, ["friday"] = 4, ["usb"] = 3, ["yawn"] = 2.5, ["coverears"] = 2.5, ["groom"] = 3, ["tilt"] = 3,
+        ["giggle"] = 2, ["highfive"] = 1.8, ["forgive"] = 2.5, ["munch"] = 2.6, ["trick"] = 1.25, ["chat"] = 4.5,
     };
 
     /// <summary>A short reaction (a gift when a download finishes, a checklist when something is done...).</summary>
@@ -486,6 +516,7 @@ public sealed class Companion : IDisposable
     {
         if (over == _petting) return;
         _petting = over;
+        _petFrom = Now;
         // Petting feeds it a little (a few times a day, at most once a minute).
         if (over && Now - _lastPetFed > 60) { _lastPetFed = Now; Pet.Feed("pet"); }
         _lastNoticed = Now;
@@ -501,12 +532,18 @@ public sealed class Companion : IDisposable
     {
         double t = Now;
         _quick.RemoveAll(q => t - q > 1.1);
+        bool twice = _quick.Count > 0 && t - _quick[^1] < 0.4;
         _quick.Add(t);
         if (_quick.Count >= 3) { _quick.Clear(); _pokes.Clear(); return true; }
+        // Sulking: pokes only make it sulk a little longer.
+        if (Sulking) { _sulkUntil = Math.Max(_sulkUntil, t + 6); return false; }
+        // A double click is a high five.
+        if (twice) { Pulse("highfive"); Played("highfive"); return false; }
         _pokes.RemoveAll(p => t - p > 3);
         _pokes.Add(t);
-        Pulse(_pokes.Count >= 5 ? "grumpy" : "poked");
-        if (_pokes.Count >= 5) _pokes.Clear();
+        // Poked too much: it turns its back on you for a while (pet it to make up).
+        if (_pokes.Count >= 5) { _pokes.Clear(); _sulkUntil = t + 30; Pulse("grumpy"); return false; }
+        Pulse("poked");
         return false;
     }
 
@@ -555,7 +592,8 @@ public sealed class Companion : IDisposable
             _nextRare = t + 60 * (40 + _rng.Next(50));
             Pulse(new[] { "yawn", "groom", "tilt" }[_rng.Next(3)]);
         }
-        _mood = _petting && Allowed("purr") ? "purr" : m;
+        PollPlay(t, m);
+        _mood = Sulking && Allowed("sulk") ? "sulk" : _petting && Allowed("purr") ? "purr" : m;
     }
 
     private string Choose(double t, bool idle)
@@ -656,8 +694,8 @@ public sealed class Companion : IDisposable
 
     private void ReadForeground()
     {
-        // Z3R: online or not comes from Windows' network events (asking every second lists every adapter, ~50 ms).
-        if (!Z3R.On || _onlineDirty) { _onlineDirty = false; _online = NetworkInterface.GetIsNetworkAvailable(); }
+        // Online or not comes from Windows' network events (asking every second lists every adapter, ~50 ms).
+        if (_onlineDirty) { _onlineDirty = false; _online = NetworkInterface.GetIsNetworkAvailable(); }
         // Turning the volume up to full while music plays: a short "too loud" moment, then back to the headphones
         // (staying at full volume is normal on many PCs, so it is not a lasting mood).
         float v = _w.Audio.Volume;

@@ -21,6 +21,8 @@ cacad talks to these services. Nothing is sent unless the feature is on.
 |---|---|---|
 | [lrclib.net](https://lrclib.net) | Lyrics in the pill | The playing song's title, artist, album and length |
 | [open-meteo.com](https://open-meteo.com) | Weather | Your approximate location (from Windows location, or the city you type) |
+| [Google Gemini](https://ai.google.dev) | Chat and voice, only with your own key | Your messages, attached pictures, mic sound while you hold the button, and a little context (see the README) |
+| [Wikipedia](https://www.wikipedia.org), [open.er-api.com](https://www.exchangerate-api.com), [gold-api.com](https://gold-api.com), [CoinGecko](https://www.coingecko.com), [dictionaryapi.dev](https://dictionaryapi.dev), [TheMealDB](https://www.themealdb.com), [flagcdn.com](https://flagcdn.com), YouTube, Google website icons | Chat lookups and their pictures | What you asked about |
 | [github.com](https://github.com) | Updates | A request for the latest release of cacad |
 
 All companion characters, surfaces, clock faces and other artwork in cacad are original and drawn in code.

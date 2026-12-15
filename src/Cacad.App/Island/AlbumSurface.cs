@@ -27,7 +27,7 @@ public static class AlbumSurface
     public static bool AccentChanged(Theme t) => t.Surface == "album" && t.Accent != (Media?.Art?.Strong ?? SKColors.White);
 
     /// <summary>Frames while crossfading; otherwise slow, just enough for the drift.</summary>
-    public static double Interval(double time) => time - _fadeFrom < Crossfade ? 1 / 30.0 : 1 / 12.0;
+    public static double Interval(double time) => time - _fadeFrom < Crossfade + 0.15 ? CX2.Pace(1 / 30.0, 1 / 20.0) : CX2.Material(1 / 12.0);
 
     private static void Follow(double time)
     {
@@ -67,7 +67,36 @@ public static class AlbumSurface
         if (_now != null) Layer(c, _now, r, time, k);
         else if (_before == null || k >= 1) return;
 
-        // Dim: more on the card (more text on it), and a little more towards the bottom.
+        Dim(c, r, h, open);
+    }
+
+    /// <summary>How it looks with the song that's on; with none, with a made-up cover.</summary>
+    public static void Preview(SKCanvas c, float w, float h)
+    {
+        var r = SKRect.Create(-w / 2, 0, w, h);
+        var art = Media?.HasSession == true ? Media.Art : null;
+        using var img = art != null ? Blur(art.Image) : MadeUp();
+        if (img != null) Layer(c, img, r, 8, 1);
+        Dim(c, r, h, 0);
+    }
+
+    private static SKImage? MadeUp()
+    {
+        using var s = SKSurface.Create(new SKImageInfo(48, 48, SKColorType.Bgra8888, SKAlphaType.Premul));
+        s.Canvas.Clear(new SKColor(52, 60, 150));
+        using var p = new SKPaint { IsAntialias = true, Color = new SKColor(236, 84, 128) };
+        s.Canvas.DrawCircle(10, 18, 13, p);
+        p.Color = new SKColor(255, 166, 92);
+        s.Canvas.DrawCircle(24, 30, 8, p);
+        p.Color = new SKColor(60, 180, 210);
+        s.Canvas.DrawCircle(42, 20, 10, p);
+        using var cover = s.Snapshot();
+        return Blur(cover);
+    }
+
+    /// <summary>More on the card (more text on it), and a little more towards the bottom.</summary>
+    private static void Dim(SKCanvas c, SKRect r, float h, float open)
+    {
         using (var shade = SKShader.CreateLinearGradient(new SKPoint(0, 0), new SKPoint(0, Math.Max(h, 1)),
                    new[] { G.Black(0.36f + 0.14f * open), G.Black(0.5f + 0.18f * open) }, null, SKShaderTileMode.Clamp))
         using (var p = new SKPaint { Shader = shade })
@@ -77,6 +106,7 @@ public static class AlbumSurface
     private static void Layer(SKCanvas c, SKImage img, SKRect r, double time, float alpha)
     {
         if (alpha <= 0.003f) return;
+        time = CX2.SurfaceTime(time);
         // Cover the island with room to drift: a slow wander and a gentle breathing scale.
         float side = Math.Max(r.Width, r.Height) * 1.35f * (1 + 0.04f * MathF.Sin((float)time * 0.13f));
         float dx = MathF.Sin((float)time * 0.071f) * r.Width * 0.12f, dy = MathF.Cos((float)time * 0.053f) * side * 0.06f;

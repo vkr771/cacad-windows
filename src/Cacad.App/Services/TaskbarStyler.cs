@@ -51,6 +51,7 @@ public sealed class TaskbarStyler : IDisposable
         Instance = this;
         _timer.Tick += (_, _) => Tick();
         Apply();
+        if (!Active) return;   // nothing to measure
         var t = new Thread(MeasureLoop) { IsBackground = true, Name = "taskbar-measure" };
         t.SetApartmentState(ApartmentState.MTA);
         t.Start();

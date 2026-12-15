@@ -245,11 +245,13 @@ public sealed class Features : IDisposable
         _w.Toast("timer", $"Lap {_swLaps} · {Stopwatch(SwElapsed)}", new SKColor(255, 214, 102), ms: 1800);
     }
 
-    public void StartFocus()
+    /// <param name="minutes">How long; your usual focus length when not given.</param>
+    public void StartFocus(int? minutes = null)
     {
         string today = DateTime.Now.ToString("yyyy-MM-dd");
         if (S.FocusDay != today) { S.FocusDay = today; S.FocusToday = 0; }
-        _focusLength = TimeSpan.FromMinutes(Math.Max(1, S.FocusMinutes));
+        int length = Math.Max(1, minutes ?? S.FocusMinutes);
+        _focusLength = TimeSpan.FromMinutes(length);
         _focusEnd = DateTime.Now + _focusLength;
         _w.StartActivity(new LiveActivity
         {
@@ -264,7 +266,7 @@ public sealed class Features : IDisposable
             Interval = 0.25,
             Width = 280,
         });
-        _w.Toast("leaf", $"Focus for {S.FocusMinutes} minutes. You've got this.", Green);
+        _w.Toast("leaf", $"Focus for {length} minutes. You've got this.", Green);
     }
 
     private void PollTimers()
@@ -345,7 +347,7 @@ public sealed class Features : IDisposable
 
     private static bool IsTemp(string path) => TempExtensions.Any(e => path.EndsWith(e, StringComparison.OrdinalIgnoreCase));
 
-    private static string Downloads()
+    internal static string Downloads()
     {
         try
         {

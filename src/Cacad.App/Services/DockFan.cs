@@ -74,7 +74,7 @@ internal sealed partial class DockWindow
             _fanHot.To(_fanHover);
         }
         _fanOpen.To(_fanHover >= 0 ? 1 : 0);
-        moving |= _fanHot.Step(dt);
+        if (!double.IsNaN(_fanHot.Value)) moving |= _fanHot.Step(dt);   // (until the first hover it has no value, and would never settle)
         moving |= _fanOpen.Step(dt);
         float hot = double.IsNaN(_fanHot.Value) ? -99 : (float)_fanHot.Value, open = (float)_fanOpen.Value;
 

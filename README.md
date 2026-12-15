@@ -5,7 +5,7 @@
 <h1 align="center">cacad · Windows Notch</h1>
 
 <p align="center">
-  A Dynamic Island for Windows: music and live lyrics, a companion that reacts to what you do,<br>
+  A Dynamic Island for Windows: music and live lyrics, a companion you can chat with,<br>
   clock faces, glass and drawn surfaces, notifications and quick controls, at the top of your screen.
 </p>
 
@@ -43,6 +43,7 @@
 - **A visualizer that follows the music**, listening to what your PC plays.
 - **Clock faces**, weather, a file shelf, clipboard history with smart actions (codes, colours, emails, addresses), notes and to-dos, widgets and an app launcher.
 - **Calendar:** a countdown in the pill before each event, from the calendars in Windows (Outlook, Google, iCloud…) or an .ics link; tap it to join the Teams, Meet or Zoom call.
+- **Drag and drop:** drop a picture from a web page on the island and it's saved in the best quality cacad can find. Files go on the shelf, and text is copied.
 - **Send to phone:** drop files on the island and send them to your phone with [LocalSend](https://localsend.org), like AirDrop, straight over your Wi-Fi.
 - **Timers and a stopwatch** live in the pill: tap to pause, right-click to add time. Battery notes when you unplug, run low or finish charging.
 - **Notifications** from your apps mirrored on the island, with a history tab, per-app mute and a private mode.
@@ -61,8 +62,21 @@ A little friend lives on the island and reacts to what you're doing: it puts on 
 
 - **13 companions:** seven animals and six anime girls, all original designs.
 - **5 art styles:** pixel, anime, toon, cute and sketch. Every companion has every style, and every reaction.
-- **10 coats** and **22 outfits** (cowboy, pirate, astronaut, ninja, viking, superhero, bumblebee, pumpkin…) that unlock as it levels up. Feed it by finishing focus sessions, timers and to-dos.
+- **It plays:** it dances to the beat of your music, plays fetch, eats snacks and calls you by name. Pick it up and fling it, tickle it, or double-click for a high five.
+- **10 coats** and **30 outfits** (hanfu, lion dance, ninja, reindeer, cowboy, pirate, astronaut, superhero, pumpkin…). Some are there from the start and the rest unlock as it levels up. Feed it by finishing focus sessions, timers and to-dos.
 - **On your taskbar:** click it three times and it jumps down and walks along the taskbar in its outfit.
+
+### Chat with it
+
+The Chat tab lets you talk to your companion. It answers in character and can:
+
+- show prices, exchange rates, weather, places, recipes and word meanings on picture cards;
+- open apps, folders, websites and Windows settings, search the web and play a video;
+- set reminders, take notes, start a focus session and control your music.
+
+Type, or hold the mic, speak and let go to send. Your words appear as you say them.
+
+Chat runs on Google's Gemini and needs your own free key: get one at [aistudio.google.com](https://aistudio.google.com) and paste it in **Settings → Companion**. It's stored encrypted on your PC. Without a key, chat stays off and everything else works as usual.
 
 ## Surfaces and clock faces
 
@@ -79,12 +93,12 @@ Black, Graphite, three kinds of glass (Frosted, Liquid and Prism) that refract w
 
 ## Light on your PC
 
-Two engines keep cacad cheap to run, and both can be switched off in Settings → Performance:
+cacad runs on one engine, **CX2**, with two modes in Settings → Performance:
 
-- **C3E (surfaces)** renders the animated surfaces' next frames ahead of time on a background thread, and has the glass look at the screen behind it only when something changed.
-- **Z3R (the whole app)** redraws just the companion when only it moves, and after 20 seconds of nothing happening rests in Windows' efficiency mode and gives memory back. It wakes the moment you hover, a song plays or anything shows.
+- **Performance** is everything at its smoothest: live refracting glass, pill surfaces that flow at double rate, and a visualizer and dancing companion that move on every frame of the display. The taskbar keeps its live glass and moving types, and cursor skins spin at 30 frames a second.
+- **Balanced** is for PCs with little memory or a slow processor, even 2 GB of RAM. Surfaces and covers hold still, Liquid and Prism glass become frosted, and nothing listens to the sound. The taskbar's moving types calm down and cursor skins use fewer frames. cacad starts in it by itself on PCs with 4 GB or less.
 
-At rest cacad typically uses around 1% CPU and 25–35 MB of memory.
+In both, CX2 redraws only what moves, sleeps between frames, and after a few quiet seconds rests in Windows' efficiency mode and gives memory back. It wakes the moment you hover, a song plays or anything shows. It also clears its own cache when that grows too big; there's a button for it too.
 
 ## Updates
 
@@ -94,17 +108,21 @@ Installing replaces the exe where it is, so keep cacad in a folder you can write
 
 ## Privacy
 
-Your settings, clipboard history, notes, shelf and screen time stay on your PC (`%AppData%\cacad`), and so does your Windows calendar, which cacad reads on the PC. cacad only goes online for:
+Your settings, clipboard history, notes, shelf, saved chats and screen time stay on your PC (`%AppData%\cacad`), and so does your Windows calendar, which cacad reads on the PC. cacad only goes online for:
 
 | Feature | Service | What's sent |
 |---|---|---|
 | Lyrics | [lrclib.net](https://lrclib.net) | The playing song's title, artist, album and length |
 | Weather | [open-meteo.com](https://open-meteo.com) | Your approximate location (Windows location, or the city you type) |
+| Chat (only with your own Gemini key) | [Google Gemini](https://ai.google.dev/gemini-api/terms) | Your messages and any pictures you attach, the recent chat, the names you gave yourself and your companion, your country and currency, and what kind of app is open (that last one can be turned off) |
+| Voice in chat | Google Gemini | The sound from your mic, only while you hold the mic button. cacad never saves it |
+| Chat lookups | Wikipedia, open-meteo.com, open.er-api.com, gold-api.com, coingecko.com, dictionaryapi.dev, themealdb.com, flagcdn.com, YouTube, and Google for website icons | What you asked about, such as a city, a coin or a dish |
+| Dropping a picture from a web page | The site the picture is on | A request for the full-size picture |
 | Updates | [github.com](https://github.com) | A request for the latest release |
 | Calendar links (only if you add one) | The address you paste | A request for that calendar |
 | Send to phone | Your phone, on your own network (LocalSend) | The files you send, and this PC's LocalSend name |
 
-Each can be turned off in Settings. Notification mirroring reads your notifications through Windows' notification access, on your PC only; nothing about them leaves it.
+Google handles what chat sends under its own terms, and on the free tier it may use it to improve its products, so don't share anything private there. Lyrics, weather and updates can be turned off in Settings; the rest only run when you use them. Notification mirroring reads your notifications through Windows' notification access, on your PC only; nothing about them leaves it.
 
 ---
 
@@ -121,16 +139,16 @@ dotnet run --project src/Cacad.App
 To build the release exes (single file, self-contained, x64 and ARM64) with their checksums:
 
 ```powershell
-.\build-release.ps1 1.3.0
+.\build-release.ps1 1.4.0
 ```
 
-They land in `dist\v1.3.0\`. To publish an update, create a GitHub release tagged `v1.3.0` and attach `cacad-x64.exe`, `cacad-arm64.exe` and `SHA256SUMS.txt`. Running copies pick it up on their own.
+They land in `dist\v1.4.0\`. To publish an update, create a GitHub release tagged `v1.4.0` and attach `cacad-x64.exe`, `cacad-arm64.exe` and `SHA256SUMS.txt`. Running copies pick it up on their own.
 
 ### Project layout
 
 | Folder | What's in it |
 |---|---|
-| `src/Cacad.App/Island` | The island window, its panels, clock faces, surfaces, lyrics view, companion art and engines |
+| `src/Cacad.App/Island` | The island window, its panels, clock faces, surfaces, lyrics view, companion art and the engine |
 | `src/Cacad.App/Services` | Media, audio, lyrics, weather, notifications and the updater |
 | `src/Cacad.App/Gfx` | Drawing helpers, fonts, icons, progress bars and visualizers |
 | `src/Cacad.App/Ui` | The Settings window |

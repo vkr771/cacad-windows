@@ -23,48 +23,83 @@ public static partial class CursorSkins
         (Role.Arrow, 32512), (Role.Hand, 32649), (Role.Wait, 32514), (Role.Working, 32650), (Role.Help, 32651), (Role.No, 32648),
     };
 
-    private static string _applied = "";
+    // Skins are drawn and put on by a worker (the first time, one takes a good part of a second to draw), one at a time:
+    // a newer wish stops an older one.
+    private static readonly object Gate = new();
+    private static string _applied = "", _wanted = "";
+    private static int _turn;
     private static bool _started;
+
+    /// <summary>Where the skin that's on keeps its cursors (null: none on). The other folders are cache.</summary>
+    public static string? Folder { get; private set; }
 
     /// <summary>Put the chosen skin on (or give the Windows cursors back). Cheap when nothing changed.</summary>
     /// <summary>Bump when any skin's drawing changes.</summary>
-    private const int ArtVersion = 2;
+    private const int ArtVersion = 3;
 
     public static void Apply(string? skin, int sizePct)
     {
         skin ??= "";
         if (All.All(s => s.Id != skin)) skin = "";
         int size = Math.Clamp((int)MathF.Round(32 * Dpi() * Math.Clamp(sizePct, 100, 250) / 100f), 32, 256);
-        string key = skin.Length == 0 ? "" : $"{skin}@{size}";
+        int frames = CX2.CursorFrames(size);
+        string key = skin.Length == 0 ? "" : $"{skin}@{size}x{frames}";
         bool first = !_started;
         _started = true;
-        if (key == _applied && !first) return;
+        if (key == _wanted && !first) return;
         // The first time round (cacad just started), a skin left behind by a cacad that was killed is cleared too.
         if (skin.Length == 0) { if (first) _applied = "?"; Restore(); return; }
+        _wanted = key;
+        int turn = Interlocked.Increment(ref _turn);
+        Task.Run(() => { lock (Gate) Put(skin, size, frames, key, turn); });
+    }
+
+    private static void Put(string skin, int size, int frames, string key, int turn)
+    {
+        if (turn != Volatile.Read(ref _turn)) return;
         try
         {
             // The art's version is in the folder's name, so a redrawn skin isn't served from an old cache.
             string dir = Path.Combine(SettingsStore.DataDir, "cursors", $"v{ArtVersion}", $"{skin}-{size}");
             Directory.CreateDirectory(dir);
+            Folder = dir;
+            string FileOf(Role role) => Path.Combine(dir, role.ToString().ToLowerInvariant() + (role is Role.Wait or Role.Working ? $"-{frames}.ani" : ".cur"));
+            // Draw what isn't there yet, with the old cursors still on.
+            foreach (var (role, _) in Slots)
+            {
+                if (turn != Volatile.Read(ref _turn)) return;
+                string file = FileOf(role);
+                if (File.Exists(file)) continue;
+                // Whole or not at all: cacad could be closed halfway through.
+                File.WriteAllBytes(file + ".part", file.EndsWith(".ani") ? Ani(skin, role, size, frames) : Cur(skin, role, size, 0));
+                File.Move(file + ".part", file, true);
+            }
+            if (turn != Volatile.Read(ref _turn)) return;
             // Back to the user's own set first, so a role this skin skips isn't left wearing the last skin.
             if (_applied.Length > 0) SystemParametersInfo(SPI_SETCURSORS, 0, IntPtr.Zero, 0);
+            _applied = key;   // from here on there is something to give back
             foreach (var (role, id) in Slots)
             {
-                bool animated = role is Role.Wait or Role.Working;
-                string file = Path.Combine(dir, role.ToString().ToLowerInvariant() + (animated ? ".ani" : ".cur"));
-                if (!File.Exists(file)) File.WriteAllBytes(file, animated ? Ani(skin, role, size) : Cur(skin, role, size, 0));
+                string file = FileOf(role);
                 IntPtr h = LoadImage(IntPtr.Zero, file, IMAGE_CURSOR, size, size, LR_LOADFROMFILE);
-                if (h == IntPtr.Zero && animated) h = LoadCursorFromFile(file);
+                if (h == IntPtr.Zero && file.EndsWith(".ani")) h = LoadCursorFromFile(file);
                 if (h != IntPtr.Zero && !SetSystemCursor(h, id)) DestroyCursor(h);
             }
-            _applied = key;
         }
-        catch { Restore(); }
+        catch { GiveBack(); }
     }
 
     /// <summary>The user's own cursors again (from their Mouse settings).</summary>
     public static void Restore()
     {
+        _wanted = "";
+        Interlocked.Increment(ref _turn);
+        lock (Gate) GiveBack();
+    }
+
+    private static void GiveBack()
+    {
+        Folder = null;
         if (_applied.Length == 0) return;
         _applied = "";
         try { SystemParametersInfo(SPI_SETCURSORS, 0, IntPtr.Zero, 0); } catch { }
@@ -77,16 +112,14 @@ public static partial class CursorSkins
 
     // ================= drawing (a 32-unit grid) =================
 
-    private const int Frames = 12;
 
     /// <summary>One cursor image, and its hotspot in grid units.</summary>
-    private static SKBitmap Draw(string skin, Role role, int size, int frame, out SKPoint hot)
+    private static SKBitmap Draw(string skin, Role role, int size, float spin, out SKPoint hot)
     {
         var bmp = new SKBitmap(new SKImageInfo(size, size, SKColorType.Bgra8888, SKAlphaType.Premul));
         using var c = new SKCanvas(bmp);
         c.Clear(SKColors.Transparent);
         c.Scale(size / 32f);
-        float spin = frame * 360f / Frames;
         if (skin == "sword") hot = Sword(c, role, spin);
         else if (MoreSkins.Contains(skin)) hot = More(c, skin, role, spin);
         else hot = Vector(c, skin, role, spin);
@@ -541,9 +574,9 @@ public static partial class CursorSkins
     // ================= Windows cursor files =================
 
     /// <summary>A .cur file: one 32-bit image with its hotspot.</summary>
-    private static byte[] Cur(string skin, Role role, int size, int frame)
+    private static byte[] Cur(string skin, Role role, int size, float spin)
     {
-        using var bmp = Draw(skin, role, size, frame, out var hot);
+        using var bmp = Draw(skin, role, size, spin, out var hot);
         int hx = Math.Clamp((int)MathF.Round(hot.X * size / 32f), 0, size - 1), hy = Math.Clamp((int)MathF.Round(hot.Y * size / 32f), 0, size - 1);
         // Straight (not premultiplied) BGRA, bottom row first, then an empty AND mask.
         var info = new SKImageInfo(size, size, SKColorType.Bgra8888, SKAlphaType.Unpremul);
@@ -566,17 +599,18 @@ public static partial class CursorSkins
         return ms.ToArray();
     }
 
-    /// <summary>An animated .ani: a RIFF 'ACON' with a header and one .cur per frame.</summary>
-    private static byte[] Ani(string skin, Role role, int size)
+    /// <summary>An animated .ani: a RIFF 'ACON' with a header and one .cur per frame. A turn takes 0.8 s, in however
+    /// many frames.</summary>
+    private static byte[] Ani(string skin, Role role, int size, int count)
     {
-        var frames = Enumerable.Range(0, Frames).Select(f => Cur(skin, role, size, f)).ToArray();
+        var frames = Enumerable.Range(0, count).Select(f => Cur(skin, role, size, f * 360f / count)).ToArray();
         using var ms = new MemoryStream();
         using var w = new BinaryWriter(ms);
         void Tag(string s) => w.Write(System.Text.Encoding.ASCII.GetBytes(s));
         Tag("RIFF"); w.Write(0); Tag("ACON");
         Tag("anih"); w.Write(36);
-        w.Write(36); w.Write(Frames); w.Write(Frames); w.Write(0); w.Write(0); w.Write(0); w.Write(0);
-        w.Write(4);          // jiffies (1/60 s) per frame
+        w.Write(36); w.Write(count); w.Write(count); w.Write(0); w.Write(0); w.Write(0); w.Write(0);
+        w.Write(48 / count);   // jiffies (1/60 s) per frame
         w.Write(1);          // AF_ICON: the frames are icons/cursors
         long listAt = ms.Position;
         Tag("LIST"); w.Write(0); Tag("fram");
@@ -598,14 +632,15 @@ public static partial class CursorSkins
     {
         return new[] { Role.Arrow, Role.Hand, Role.Wait }.Select(r =>
         {
-            using var b = Draw(skin, r, size, frame % Frames, out _);
+            using var b = Draw(skin, r, size, frame * 360f / SpinFrames, out _);
             using var img = SKImage.FromBitmap(b);
             using var data = img.Encode(SKEncodedImageFormat.Png, 100);
             return data.ToArray();
         }).ToArray();
     }
 
-    public const int SpinFrames = Frames;
+    /// <summary>Frames in a turn of the preview's ring.</summary>
+    public const int SpinFrames = 12;
 
     /// <summary>A sheet of every skin's cursors, for checking the art.</summary>
     public static void Sheet(string path)
@@ -621,7 +656,7 @@ public static partial class CursorSkins
         for (int s = 0; s < skins.Length; s++)
             for (int r = 0; r < roles.Length; r++)
             {
-                using var b = Draw(skins[s], roles[r], size, 3, out var hot);
+                using var b = Draw(skins[s], roles[r], size, 90, out var hot);
                 for (int side = 0; side < 2; side++)
                 {
                     float x = side * cw * roles.Length + r * cw + pad / 2, y = s * cw + pad / 2;

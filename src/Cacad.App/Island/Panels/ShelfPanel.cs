@@ -3,7 +3,8 @@ using SkiaSharp;
 
 namespace Cacad;
 
-/// <summary>A place to park files: drop them on the island, drag them back out into any app. While files are dragged
+/// <summary>A place to park files: drop them on the island, drag them back out into any app. Pictures dragged from a
+/// web page are saved to Downloads first. While files are dragged
 /// in, the shelf splits in two: keep them here, or send them to a phone nearby with LocalSend (see <see cref="PhoneSend"/>).</summary>
 public sealed class ShelfPanel : IslandPanel
 {
@@ -20,7 +21,26 @@ public sealed class ShelfPanel : IslandPanel
     public override string Icon => "folder";
     public override string Title => "Shelf";
     public override float Height => 156;
-    public override bool Animating => Math.Abs(_scroll - _scrollTarget) > 0.3f || _dragAt != null;
+    public override bool Animating => Math.Abs(_scroll - _scrollTarget) > 0.3f || _dragAt != null || _saving > 0 || Environment.TickCount64 < _noteUntil;
+
+    private int _saving;
+    /// <summary>How many drops are still being saved.</summary>
+    public int Saving { get => _saving; set { _saving = Math.Max(0, value); Host.Invalidate(); } }
+    private string _note = "";
+    private long _noteUntil;
+    /// <summary>A few words beside the title for a moment.</summary>
+    public void Say(string what) { _note = what; _noteUntil = Environment.TickCount64 + 4000; Host.Invalidate(); }
+    public void Problem(string what) { Say(what); Host.Toast("x", what, null, null, 3000); }
+
+    /// <summary>Where the drag is now, to drop there once it has been saved (<see cref="DropAt"/>).</summary>
+    public SKPoint? Target => _dragAt;
+    public void DropAt(string[] files, SKPoint? at)
+    {
+        var now = _dragAt;
+        _dragAt = at;
+        Drop(files);
+        _dragAt = now;
+    }
 
     private List<string> Files => Host.Settings.Shelf;
     private const float Pitch = 76, TileTop = 54;
@@ -45,7 +65,9 @@ public sealed class ShelfPanel : IslandPanel
         {
             G.Text(c, "Shelf", 18, 46, t, G.Paper(a));
             float tw = G.Measure(t, "Shelf");
-            G.Text(c, Files.Count == 0 ? "" : $" · {Files.Count} {(Files.Count == 1 ? "file" : "files")}", 18 + tw, 46, s, G.Paper(0.55f * a));
+            string note = Environment.TickCount64 < _noteUntil ? " · " + _note : _saving > 0 ? " · Getting the best quality…"
+                : Files.Count == 0 ? "" : $" · {Files.Count} {(Files.Count == 1 ? "file" : "files")}";
+            G.Text(c, note, 18 + tw, 46, s, G.Paper(0.55f * a));
         }
 
         _copy = _reveal = _clear = _send = SKRect.Empty;
@@ -66,7 +88,7 @@ public sealed class ShelfPanel : IslandPanel
                 c.DrawRoundRect(box, 14, 14, dash);
             Icons.Draw(c, "upload", box.MidX, box.MidY - 12, 20, G.Paper(0.45f * a));
             using var sub = Fonts.Sub(12.5f);
-            G.Text(c, "Drop files on the island to keep them here", box.MidX, box.MidY + 18, sub, G.Paper(0.55f * a), SKTextAlign.Center);
+            G.Text(c, "Drop files or pictures on the island to keep them here", box.MidX, box.MidY + 18, sub, G.Paper(0.55f * a), SKTextAlign.Center);
             return;
         }
 

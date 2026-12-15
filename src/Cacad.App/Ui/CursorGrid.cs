@@ -24,7 +24,22 @@ internal sealed class CursorGrid : Control
         Cursor = Cursors.Hand;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor | ControlStyles.ResizeRedraw, true);
         BackColor = Color.Transparent;
-        _spin.Tick += (_, _) => { _frame = (_frame + 1) % CursorSkins.SpinFrames; Invalidate(); };
+        _spin.Interval = CX2.Check(66, 133);
+        _spin.Tick += (_, _) =>
+        {
+            _frame = (_frame + CX2.Check(1, 2)) % CursorSkins.SpinFrames;
+            // Only the tile that spins.
+            if (_over >= 0 && _over < _tiles.Count) Invalidate(Rectangle.Ceiling(_tiles[_over]));
+        };
+    }
+
+    private void Forget(string skin)
+    {
+        foreach (var k in _art.Keys.Where(k => k.Item1 == skin && k.Item2 != 3).ToList())
+        {
+            foreach (var b in _art[k]) b.Dispose();
+            _art.Remove(k);
+        }
     }
 
     private void LayoutTiles()
@@ -32,11 +47,12 @@ internal sealed class CursorGrid : Control
         _tiles.Clear();
         float gap = Dpi.F(10), min = Dpi.F(104), labelH = Dpi.F(20);
         int per = Math.Max(1, (int)((Width + gap) / (min + gap)));
-        float w = (Width - gap * (per - 1)) / per, h = Dpi.F(60);
+        float m = Dpi.F(4);   // room for the ring round the outer ones
+        float w = (Width - 2 * m - gap * (per - 1)) / per, h = Dpi.F(60);
         for (int i = 0; i < _skins.Length; i++)
-            _tiles.Add(new RectangleF(i % per * (w + gap), i / per * (h + labelH + gap), w, h));
+            _tiles.Add(new RectangleF(m + i % per * (w + gap), m + i / per * (h + labelH + gap), w, h));
         int rows = (_skins.Length + per - 1) / per;
-        int need = (int)Math.Ceiling(rows * (h + labelH + gap));
+        int need = (int)Math.Ceiling(m + rows * (h + labelH + gap));
         if (Height != need) Height = need;
     }
 
@@ -61,6 +77,7 @@ internal sealed class CursorGrid : Control
         {
             var (id, name) = _skins[i];
             var r = _tiles[i];
+            if (!e.ClipRectangle.IntersectsWith(Rectangle.Inflate(Rectangle.Ceiling(r), Dpi.S(8), Dpi.S(24)))) continue;
             _hover.TryGetValue(i, out float hk);
             var rr = RectangleF.Inflate(r, -Dpi.F(2) * (1 - hk) + Dpi.F(0.5f) * hk, -Dpi.F(2) * (1 - hk) + Dpi.F(0.5f) * hk);
             // A light tile, so the black pointers read as they would on a window (Neon gets a dark one).
@@ -95,7 +112,7 @@ internal sealed class CursorGrid : Control
             var target = RectangleF.Inflate(_tiles[sel], Dpi.F(3), Dpi.F(3));
             if (!_ringSet) { _ring = target; _ringSet = true; }
             using var path = Ui.Round(_ring, Dpi.F(12));
-            using var pen = new Pen(Ui.Violet, Dpi.F(2));
+            using var pen = new Pen(Ui.Blue, Dpi.F(2));
             g.DrawPath(pen, path);
         }
     }
@@ -125,12 +142,14 @@ internal sealed class CursorGrid : Control
     {
         int o = _tiles.FindIndex(r => r.Contains(e.Location));
         if (o == _over) return;
+        // The spinning frames of the one just left won't be needed again soon.
+        if (_over >= 0) Forget(_skins[_over].Id);
         _over = o;
         _spin.Enabled = o >= 0 && _skins[o].Id.Length > 0;
         Animate();
     }
 
-    protected override void OnMouseLeave(EventArgs e) { _over = -1; _spin.Enabled = false; Animate(); }
+    protected override void OnMouseLeave(EventArgs e) { if (_over >= 0) Forget(_skins[_over].Id); _over = -1; _spin.Enabled = false; Animate(); }
 
     protected override void OnMouseClick(MouseEventArgs e)
     {

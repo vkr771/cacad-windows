@@ -17,6 +17,9 @@ public sealed class AudioLoopback : IDisposable
 
     public float Level(int band) => Volatile.Read(ref _levels[Math.Clamp(band, 0, 3)]);
 
+    /// <summary>The beat in the music, for the companion's dancing.</summary>
+    public BeatTracker Beats { get; } = new();
+
     public void Start()
     {
         if (_thread != null) return;
@@ -29,6 +32,7 @@ public sealed class AudioLoopback : IDisposable
 
     public void Stop()
     {
+        if (_thread != null) Beats.Reset();
         _run = false;
         _thread = null;
     }
@@ -142,6 +146,7 @@ public sealed class AudioLoopback : IDisposable
                             }
                             if (++count >= block)
                             {
+                                Beats.Push((float)Math.Sqrt(energy[0] / count), (float)Math.Sqrt(energy[1] / count));
                                 for (int b = 0; b < 4; b++)
                                 {
                                     float rms = (float)Math.Sqrt(energy[b] / count);
@@ -192,20 +197,20 @@ public sealed class AudioLoopback : IDisposable
     private class MMDeviceEnumeratorCom { }
 
     [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IMMDeviceEnumerator
+    internal interface IMMDeviceEnumerator
     {
         [PreserveSig] int EnumAudioEndpoints(int dataFlow, int stateMask, out IntPtr devices);
         [PreserveSig] int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice endpoint);
     }
 
     [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IMMDevice
+    internal interface IMMDevice
     {
         [PreserveSig] int Activate(ref Guid iid, int clsCtx, IntPtr activationParams, [MarshalAs(UnmanagedType.IUnknown)] out object iface);
     }
 
     [ComImport, Guid("1CB9AD4C-DBFA-4c32-B178-C2F568A703B2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IAudioClient
+    internal interface IAudioClient
     {
         [PreserveSig] int Initialize(int shareMode, uint streamFlags, long bufferDuration, long periodicity, IntPtr format, IntPtr sessionGuid);
         [PreserveSig] int GetBufferSize(out uint frames);
@@ -222,7 +227,7 @@ public sealed class AudioLoopback : IDisposable
     }
 
     [ComImport, Guid("C8ADBD64-E71E-48a0-A4DE-185C395CD317"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IAudioCaptureClient
+    internal interface IAudioCaptureClient
     {
         [PreserveSig] int GetBuffer(out IntPtr data, out uint frames, out uint flags, out ulong devicePosition, out ulong qpcPosition);
         [PreserveSig] int ReleaseBuffer(uint frames);

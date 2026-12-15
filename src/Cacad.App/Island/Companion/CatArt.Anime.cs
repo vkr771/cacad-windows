@@ -16,10 +16,11 @@ public static partial class CatArt
 
     private static readonly SKColor Ink = new(52, 30, 44), Lip = new(206, 86, 108), BlushC = new(255, 120, 150);
 
-    private static SKPaint Fill(SKColor col, float a) => new() { IsAntialias = true, Color = col.WithAlpha(G.A(a * col.Alpha / 255f)) };
+    private static SKPaint Fill(SKColor col, float a) => new() { IsAntialias = !_hard, Color = col.WithAlpha(G.A(a * col.Alpha / 255f)) };
     private static SKPaint Line(SKColor col, float a, float w) => new()
     {
-        IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = w, StrokeCap = SKStrokeCap.Round, StrokeJoin = SKStrokeJoin.Round,
+        // In pixel art a line is at least one whole pixel wide.
+        IsAntialias = !_hard, Style = SKPaintStyle.Stroke, StrokeWidth = _hard ? Math.Max(w, 1.02f / Dots) : w, StrokeCap = SKStrokeCap.Round, StrokeJoin = SKStrokeJoin.Round,
         Color = col.WithAlpha(G.A(a * col.Alpha / 255f)),
     };
 
@@ -187,7 +188,8 @@ public static partial class CatArt
         using var o = Line(Mix(_sk.Ear, SKColors.Black, 0.35f), a, 0.2f);
         switch (_sp.Id)
         {
-            case "hana": // a bow on top
+            case "hana": // a bow on top (it would poke out from under a hat)
+                if (_outfit is not (null or "flower" or "halo") && Outfits.First(o => o.Id == _outfit).Hat) break;
                 Bow(c, 11.6f, 0.4f, 1.0f, p, o);
                 break;
             case "yuki": // ribbons where the tails are tied

@@ -196,16 +196,13 @@ internal sealed partial class DockWindow
             if (type != "arc") a.Lift.To(on ? 1 : 0);
             a.Press.To(on && _press == hover && MouseButtons != MouseButtons.None ? 1 : 0);
         }
-        if (type == "orb") moving |= true;   // the orb breathes
         VolumeFrame(now, s, 0);
         moving |= _volA.Step(dt);
         NoteShape(HashCode.Combine(type, _targets.Count, (int)_leftB.Top, (int)_leftB.Bottom, (int)(_fanOpen.Value * 50), (int)(_fanHot.Value * 20), (int)(_bloom.Value * 50), (int)(_show.Value * 50)));
-        GlassFrame(now, moving && !(type == "orb" && _bloom.IsSettled && _show.IsSettled));
-        if (!moving && !_dirty && now - _paintAt < 0.5) return;
-        if (type == "orb" && !_dirty && now - _paintAt < 1 / 30.0 && _bloom.IsSettled) return;
-        _dirty = false;
-        _paintAt = now;
-        PaintFree(icon, s, now);
+        GlassFrame(now, moving);
+        if (!Due(now, moving, cur, true)) return;
+        PaintFree(icon, s, CX2.SurfaceTime(now));   // (the orb breathes; in Balanced it holds its breath)
+        Painted();
     }
 
 

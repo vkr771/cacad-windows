@@ -6,8 +6,8 @@ namespace Cacad;
 /// <paramref name="Hat"/>: the outfit includes headwear (hidden while a pose wears a hard hat or party hat).</summary>
 public sealed record CatOutfit(string Id, string Name, bool Hat, int Level);
 
-/// <summary>Outfits: costumes drawn over any companion in any art style. Each one is pixel art for the Pixel style
-/// and smooth shapes for the others, in three layers: behind the head (a cape, wings), on the face under the eyes
+/// <summary>Outfits: costumes drawn over any companion in any art style. Smooth shapes (which the
+/// Pixel style turns into shaded pixels), in three layers: behind the head (a cape, wings), on the face under the eyes
 /// (a hero's mask), and in front (hats, neckwear, an eyepatch, a helmet's glass).</summary>
 public static partial class CatArt
 {
@@ -15,6 +15,15 @@ public static partial class CatArt
     {
         // In unlock order: each level up to 9 brings two or three.
         new("none", "None", false, 1),
+        // The themed ones (CatArt.Themes.cs) can be worn from the start.
+        new("hanfu", "Hanfu", true, 1),
+        new("tang", "Tang jacket", true, 1),
+        new("lion", "Lion dance", true, 1),
+        new("shadow", "Shadow ninja", true, 1),
+        new("wanderer", "Straw-hat ninja", true, 1),
+        new("reindeer", "Reindeer", true, 1),
+        new("elf", "Elf", true, 1),
+        new("tree", "Christmas tree", true, 1),
         new("cowboy", "Cowboy", true, 2),
         new("flower", "Flower", true, 2),
         new("bow", "Big bow", true, 2),
@@ -63,236 +72,6 @@ public static partial class CatArt
     };
 
     private static SKColor Ink2(char ch) => OutfitInk.TryGetValue(ch, out var col) ? col : Palette[ch];
-
-    // ================= pixel =================
-
-    private static void PArt(SKCanvas c, float x, float y, float px, float a, int col, int row, params string[] rows)
-    {
-        using var p = new SKPaint();
-        for (int r = 0; r < rows.Length; r++)
-            for (int i = 0; i < rows[r].Length; i++)
-            {
-                char ch = rows[r][i];
-                if (ch == '.') continue;
-                p.Color = Ink2(ch).WithAlpha(G.A(a));
-                Cell(c, p, x, y, px, col + i, row + r);
-            }
-    }
-
-    /// <summary>Whether the head has fur at this cell (row 0 = the top of the 11-row face).</summary>
-    private static bool HeadAt(int col, int row)
-    {
-        int r = row + Head.Length - 11;
-        return r >= 0 && r < Head.Length && col >= 0 && col < 16 && Head[r][col] != '.';
-    }
-
-    /// <summary>Paint the head's own cells across rows <paramref name="from"/>..<paramref name="to"/> (a band or a mask that follows its shape).</summary>
-    private static void PBand(SKCanvas c, float x, float y, float px, float a, int from, int to, char ch)
-    {
-        using var p = new SKPaint { Color = Ink2(ch).WithAlpha(G.A(a)) };
-        for (int row = from; row <= to; row++)
-            for (int col = 0; col < 16; col++)
-                if (HeadAt(col, row)) Cell(c, p, x, y, px, col, row);
-    }
-
-    /// <summary>Behind the head.</summary>
-    private static void PixelOutfitBack(SKCanvas c, float x, float y, float px, float a, double t)
-    {
-        switch (_outfit)
-        {
-            case "hero":
-            {
-                using var cape = new SKPaint { Color = Palette['r'].WithAlpha(G.A(a)) };
-                using var dark = new SKPaint { Color = OutfitInk['O'].WithAlpha(G.A(a)) };
-                for (int row = 6; row <= 11; row++)
-                {
-                    int spread = (row - 6) / 3, flutter = (int)MathF.Round(MathF.Sin((float)t * 3 + row * 0.7f) * 0.8f);
-                    for (int col = 0 - spread; col <= 15 + spread + flutter; col++)
-                        Cell(c, col == 15 + spread + flutter ? dark : cape, x, y, px, col, row);
-                }
-                break;
-            }
-            case "bat":
-            {
-                int flap = MathF.Sin((float)t * 3) > 0.3f ? 1 : 0;
-                string[] wing = { "PP.....", "PPPP...", ".PPPPP.", "P.PPPPP", "...P.PP" };
-                PArt(c, x, y, px, a, -6, 1 - flap, wing);
-                PArt(c, x, y, px, a, 15, 1 - flap, wing.Select(r => new string(r.Reverse().ToArray())).ToArray());
-                break;
-            }
-            case "bee":
-            {
-                using var w = new SKPaint { Color = new SKColor(200, 240, 255).WithAlpha(G.A(a * (0.55f + 0.2f * MathF.Sin((float)t * 14)))) };
-                string[] wing = { ".ww", "www", "www", "ww." };
-                foreach (var (col, rows) in new[] { (-3, wing), (16, wing.Select(r => new string(r.Reverse().ToArray())).ToArray()) })
-                    for (int r = 0; r < rows.Length; r++)
-                        for (int i = 0; i < rows[r].Length; i++)
-                            if (rows[r][i] != '.') Cell(c, w, x, y, px, col + i, 2 + r);
-                break;
-            }
-            case "ninja":
-            {
-                // The headband's tails, streaming out behind on the right.
-                int wave = MathF.Sin((float)t * 5) > 0 ? 0 : 1;
-                PArt(c, x, y, px, a, 15, 3, "rr...", ".rrr" + (wave == 0 ? "r" : "."), "..r" + (wave == 1 ? "rr" : ".."));
-                break;
-            }
-        }
-    }
-
-    /// <summary>On the head, under the face.</summary>
-    private static void PixelOutfitMid(SKCanvas c, float x, float y, float px, float a)
-    {
-        if (_outfit == "hero") PArt(c, x, y, px, a, 1, 4, ".BBBBB..BBBBB.", "BBBBBBBBBBBBBB", "BBBBBBBBBBBBBB", ".BBB......BBB.");
-    }
-
-    /// <summary>In front: hats, neckwear and the rest.</summary>
-    private static void PixelOutfitFront(SKCanvas c, CatPose pose, float x, float y, float px, float a, double t)
-    {
-        bool hat = HatAllowed(pose);
-        if (_outfit != null && HatOnly(_outfit)) { if (hat) DrawHat(c, _outfit, x, y, px, a, t); return; }
-        switch (_outfit)
-        {
-            case "cowboy":
-                if (hat) PArt(c, x, y, px, a, 0, -5,
-                    "....ttt..ttt....",
-                    "....tttttttt....",
-                    "....tttttttt....",
-                    "tt..NNNyNNNN..tt",
-                    ".tttttttttttttt.");
-                PArt(c, x, y, px, a, 3, 10, "rrCrrrrrCr", "..rrrCrr..", "....rr....");
-                break;
-            case "pirate":
-                if (hat) PArt(c, x, y, px, a, 0, -5,
-                    ".....hhhhhh.....",
-                    "h...hhhwwhhh...h",
-                    "hh.hhhhwwhhhh.hh",
-                    "hhhhhhhhhhhhhhhh",
-                    ".yyyyyyyyyyyyyy.");
-                PArt(c, x, y, px, a, 2, 3, "...........kk", "..........k..", "........kk...", "kkkkk.kk.....", "kkkkk........", "kkkk.........");
-                break;
-            case "astronaut":
-            {
-                if (!hat) break;
-                using var glass = new SKPaint { Color = new SKColor(150, 220, 255).WithAlpha(G.A(a * 0.16f)) };
-                using var ring = new SKPaint { Color = new SKColor(225, 235, 245).WithAlpha(G.A(a * 0.9f)) };
-                using var glare = new SKPaint { Color = SKColors.White.WithAlpha(G.A(a * 0.75f)) };
-                for (int row = -3; row <= 11; row++)
-                    for (int col = -3; col <= 18; col++)
-                    {
-                        float dx = (col + 0.5f - 8) / 9.6f, dy = (row + 0.5f - 4.5f) / 7.6f, d = dx * dx + dy * dy;
-                        if (d <= 0.82f) Cell(c, glass, x, y, px, col, row);
-                        else if (d <= 1.0f) Cell(c, ring, x, y, px, col, row);
-                    }
-                Cell(c, glare, x, y, px, 1, 0); Cell(c, glare, x, y, px, 2, -1); Cell(c, glare, x, y, px, 0, 1);
-                PArt(c, x, y, px, a, 1, 11, "wwwwbwwwwrwwww");
-                break;
-            }
-            case "ninja":
-                PBand(c, x, y, px, a, 3, 3, 'r');
-                PArt(c, x, y, px, a, 6, 3, "ssss");
-                PBand(c, x, y, px, a, 8, 10, 'd');
-                break;
-            case "viking":
-                if (hat) PArt(c, x, y, px, a, 0, -5,
-                    "C..............C",
-                    "CC...ssssss...CC",
-                    ".CC.ssssssss.CC.",
-                    "..CCssssssssCC..",
-                    "..gggyggggyggg..");
-                PArt(c, x, y, px, a, 1, 10, "n.n.n.n.n.n.n.", "nnnnnnnnnnnnnn");
-                break;
-            case "detective":
-                if (hat) PArt(c, x, y, px, a, 0, -4,
-                    ".....NNN.NNN....",
-                    "....NNNNNNNN....",
-                    "....kkkkkkkk....",
-                    "..NNNNNNNNNNNN..");
-                PArt(c, x, y, px, a, 8, 3, ".yyyy.", "y....y", "y....y", "y....y", "y....y", ".yyyy.", ".....y", "......y");
-                break;
-            case "chef":
-                if (hat) PArt(c, x, y, px, a, 0, -6,
-                    "...www.ww.www...",
-                    "...wwwwwwwwww...",
-                    "...wwwwwwwwww...",
-                    "....wwwwwwww....",
-                    "....wswswsws....",
-                    "....wswswsws....");
-                PArt(c, x, y, px, a, 4, 10, "rrrrrrrr", "...rr...");
-                break;
-            case "rockstar":
-                if (hat) PArt(c, x, y, px, a, 0, -6,
-                    "......p..p......",
-                    "......pppp......",
-                    ".......pp.......",
-                    "......pppp......",
-                    ".......pp.......",
-                    "......pppp......");
-                PArt(c, x, y, px, a, 3, 10, "dsdsdsdsds", ".s.s.s.s.s");
-                break;
-            case "sailor":
-                if (hat) PArt(c, x, y, px, a, 0, -4,
-                    ".....wwwwww.....",
-                    "....wwwwwwww....",
-                    "...wwwwwwwwww...",
-                    "...BBBBBBBBBB...");
-                PArt(c, x, y, px, a, 2, 10, "BBBBBrrBBBBB", "..wwwrrwww..", ".....rr.....");
-                break;
-            case "graduate":
-            {
-                if (hat)
-                {
-                    PArt(c, x, y, px, a, 0, -4,
-                        "..hhhhhhhhhhhh..",
-                        ".hhhhhhhyhhhhhh.",
-                        "....hhhhhhhh....",
-                        "....hhhhhhhh....");
-                    int sway = MathF.Sin((float)t * 2) > 0 ? 1 : 0;
-                    PArt(c, x, y, px, a, 9, -3, "yyyy");
-                    PArt(c, x, y, px, a, 12 + sway, -2, "y", "y", "y");
-                }
-                PArt(c, x, y, px, a, 5, 10, "rr..rr", "rrrrrr", "rr..rr");
-                break;
-            }
-            case "summer":
-                if (hat) PArt(c, x, y, px, a, 0, -4,
-                    ".....xxxxxx.....",
-                    ".....xxxxxxrpr..",
-                    "....pppppppppr..",
-                    "xxxxxxxxxxxxxxxx");
-                PArt(c, x, y, px, a, 2, 10, "pyrpGpyrpGpy", "..GpyrpGpy..");
-                break;
-            case "santa":
-                if (hat) PArt(c, x, y, px, a, 0, -5,
-                    "..........rrww..",
-                    "........rrrrww..",
-                    "......rrrrrr....",
-                    ".....rrrrrrrr...",
-                    "..wwwwwwwwwwww..");
-                PArt(c, x, y, px, a, 2, 10, "GrGrGrGrGrGr", "........Gr..", "........rG..");
-                break;
-            case "bee":
-            {
-                if (hat)
-                {
-                    int bob = MathF.Sin((float)t * 4) > 0 ? 0 : 1;
-                    PArt(c, x, y, px, a, 2, -4 + bob, "yy.......yy", "yy.......yy");
-                    PArt(c, x, y, px, a, 3, -2, ".d.....d.", "..d...d..");
-                }
-                PArt(c, x, y, px, a, 2, 10, "yykkyykkyykk");
-                break;
-            }
-            case "pumpkin":
-                if (hat) PArt(c, x, y, px, a, 0, -6,
-                    "........nL......",
-                    ".......nLL......",
-                    "....oooOooOoo...",
-                    "...ooyoOooOyoo..",
-                    "...oooOooOoooo..",
-                    "....ooOkkkOoo...");
-                break;
-        }
-    }
 
     // ================= smooth =================
 
@@ -355,6 +134,7 @@ public static partial class CatArt
     /// <summary>Behind the head (grid units, canvas already scaled).</summary>
     private static void SmoothOutfitBack(SKCanvas c, float a, double t)
     {
+        ThemeBack(c, a, t);
         switch (_outfit)
         {
             case "hero":
@@ -449,12 +229,14 @@ public static partial class CatArt
     {
         if (_outfit == null) return;
         bool hat = HatAllowed(pose);
+        ThemeFace(c, pose, a, t);
         if (HatOnly(_outfit)) { if (hat) GirlHat(c, _outfit, a, t); return; }
         if (hat)
         {
             c.Save();
             c.Translate(0, HatY);
             SmoothHat(c, a, t);
+            ThemeHat(c, a, t);
             c.Restore();
         }
         c.Save();
@@ -462,6 +244,7 @@ public static partial class CatArt
         c.Scale(NeckK, 1);
         c.Translate(-8, 0);
         SmoothNeck(c, a, t);
+        ThemeNeck(c, a, t);
         c.Restore();
         SmoothFaceGear(c, pose, a, t);
     }

@@ -15,9 +15,9 @@ public sealed record CatSpecies(string Id, string Name, string[] Head, bool Whis
 public sealed record CatPose(CatFace Face, string? Worn = null, string? Side = null, string? Bubble = null,
     string Motion = "idle", string? Particles = null);
 
-/// <summary>Pixel-art cat, drawn in code on a 16 x 11 grid (ears on row 0), plus its props. Original art in the
-/// style of a small black pixel cat; everything is plain rectangles so it stays crisp at any scale and can take the
-/// theme's accent colour.</summary>
+/// <summary>The companions, drawn in code on a 16 x 11 grid of units (ears on row 0), plus their props, particles and
+/// bubbles. Original art. Each art style paints the same animals and girls: Pixel in CatArt.Pixel.cs, the smooth ones
+/// in CatArt.Anime.cs, CatArt.GirlStyles.cs and CatArt.Styles.cs.</summary>
 public static partial class CatArt
 {
     // ---------- palette ----------
@@ -152,8 +152,6 @@ public static partial class CatArt
 
         // Anime girls (original designs), drawn smooth rather than in pixels: see CatArt.Anime.cs. A coat recolours
         // their hair (Body), and their ribbon, ears or clip (Ear). The grid is only their footprint.
-        // Their pixel art: '#' hair, 'm' hair in shade, 'e' ribbon / clip / inner ear, 'f' face. The face keeps the
-        // eye cells (columns 4-5 and 10-11, rows 5-6) and the mouth cells clear, so every pixel face fits.
         Girl("hana", "Hana", C(246, 150, 188), C(232, 62, 96), C(214, 70, 120), new[]   // long and straight, hime cut, a bow
         {
             "....#######ee...",
@@ -268,13 +266,6 @@ public static partial class CatArt
     private static SKColor Rim => _sk.Rim;
     private static string[] Head => _sp.Head;
 
-    private static SKColor Under(int col, int row)
-    {
-        int r = row + Head.Length - 11;
-        char ch = r >= 0 && r < Head.Length && col >= 0 && col < 16 ? Head[r][col] : '.';
-        return ch switch { 'e' => _sk.Ear, 'm' => _sk.Mark, 'f' => Skin, '.' => SKColors.Black, _ => _sk.Body };
-    }
-
     private static bool Light(SKColor c) => (0.2126f * c.Red + 0.7152f * c.Green + 0.0722f * c.Blue) / 255f > 0.62f;
     private static readonly SKColor FaceInk = C(26, 24, 30);
     private static readonly SKColor Skin = C(255, 226, 206);   // the anime girls' faces (a coat recolours their hair)
@@ -360,9 +351,14 @@ public static partial class CatArt
         c.Save();
         // Motion: breathing, bobbing to music, a dizzy wobble, a jump, a pop on a mood change.
         float headW = 16 * px, headH = 11 * px, cx = x + headW / 2, by = y + headH;
-        float dy = 0, rot = 0, sx = 1, sy = 1 + 0.025f * MathF.Sin((float)t * 2.2f);
+        float dx = 0, dy = 0, rot = 0, sx = 1, sy = 1 + 0.025f * MathF.Sin((float)t * 2.2f);
         switch (pose.Motion)
         {
+            case "dance": Dance(px, out dx, out dy, out rot, out sx, out sy); break;
+            case "munch": sy = 1 - 0.06f * MathF.Abs(MathF.Sin((float)t * 13)); dy = 0.3f * px * MathF.Abs(MathF.Sin((float)t * 13)); break;
+            case "turn": rot = -13; dx = -1.2f * px; break;                      // sulking, turned away
+            case "flip": { float k = (float)(t * 1.6 % 1); dy = -MathF.Sin(k * MathF.PI) * 5 * px; rot = 360 * Smooth(k); break; }
+            case "giggle": rot = MathF.Sin((float)t * 26) * 6; dy = -MathF.Abs(MathF.Sin((float)t * 13)) * 0.8f * px; break;
             case "bob": dy = -beat * 2.4f * px; rot = MathF.Sin((float)t * 6) * 4 * Math.Max(0.3f, beat); break;
             case "wobble": rot = MathF.Sin((float)t * 5) * 9; break;
             case "jump": dy = -MathF.Abs(MathF.Sin((float)t * 9)) * 3 * px; break;
@@ -371,29 +367,22 @@ public static partial class CatArt
             case "flat": sy = 0.82f; break;
             case "type": dy = (MathF.Sin((float)t * 18) > 0 ? -0.5f : 0) * px; break;
         }
+        // Leaning toward the pointer (not while curled up).
+        if (pose.Motion != "ball") { rot += LookX * 6; dx += LookX * 0.7f * px; }
         float s = 1 + pop * 0.22f;
-        c.Translate(cx, by + dy);
+        // A flip turns about its middle; everything else about its feet.
+        float pivot = Math.Abs(rot) > 40 ? by - headH / 2 : by;
+        c.Translate(cx + dx, pivot + dy);
         c.RotateDegrees(rot);
         c.Scale(sx * s, sy * s);
-        c.Translate(-cx, -by);
+        c.Translate(-cx, -pivot);
 
         bool ball = pose.Face == CatFace.Closed && pose.Motion == "ball" && !_sp.Anime;   // the girls just close their eyes
         var shown = blink && pose.Face is CatFace.Open or CatFace.Determined or CatFace.Surprised ? CatFace.Closed : pose.Face;
-        if (_sp.Anime && _style == "anime") DrawGirl(c, pose, shown, x, y, px, a, t);
-        else if (_sp.Anime && _style != "pixel") DrawGirlStyled(c, pose, shown, x, y, px, a, t);
-        else if (_style != "pixel") DrawStyled(c, pose, shown, ball, x, y, px, a, t, earTwitch);
-        else if (ball) DrawBall(c, x, y, px, a);
-        else
-        {
-            PixelOutfitBack(c, x, y, px, a, t);
-            DrawWornBehind(c, pose.Worn, x, y, px, a);
-            DrawHead(c, x, y, px, a, earTwitch);
-            PixelOutfitMid(c, x, y, px, a);
-            if (_sp.Whiskers) Whiskers(c, x, y, px, a);
-            DrawFace(c, blink && pose.Face is CatFace.Open or CatFace.Determined or CatFace.Surprised ? CatFace.Closed : pose.Face, x, y, px, a);
-            DrawWorn(c, pose.Worn, x, y, px, a, t);
-            PixelOutfitFront(c, pose, x, y, px, a, t);
-        }
+        if (_style == "pixel") DrawPixel(c, pose, shown, ball, x, y, px, a, t, earTwitch);
+        else if (_sp.Anime && _style == "anime") DrawGirl(c, pose, shown, x, y, px, a, t);
+        else if (_sp.Anime) DrawGirlStyled(c, pose, shown, x, y, px, a, t);
+        else DrawStyled(c, pose, shown, ball, x, y, px, a, t, earTwitch);
         c.Restore();
 
         if (pose.Side != null) DrawSide(c, pose.Side, x + 17 * px, y, px, a, t);
@@ -439,294 +428,11 @@ public static partial class CatArt
     private static void Cell(SKCanvas c, SKPaint p, float x, float y, float px, int col, int row)
         => c.DrawRect(x + col * px, y + row * px, px + 0.05f, px + 0.05f, p);
 
-    private static void DrawHead(SKCanvas c, float x, float y, float px, float a, bool earTwitch)
-    {
-        using var fur = new SKPaint { Color = Body.WithAlpha(G.A(a)) };
-        using var ear = new SKPaint { Color = _sk.Ear.WithAlpha(G.A(a)) };
-        using var mark = new SKPaint { Color = _sk.Mark.WithAlpha(G.A(a)) };
-        using var face = new SKPaint { Color = Skin.WithAlpha(G.A(a)) };
-        using var rim = new SKPaint { Color = Rim.WithAlpha(G.A(a)) };
-        // Rows past 11 are extra height above the head (a bunny's tall ears): shift up so row 0 of the face stays put.
-        y -= (Head.Length - 11) * px;
-        for (int row = 0; row < Head.Length; row++)
-            for (int col = 0; col < 16; col++)
-            {
-                char ch = Head[row][col];
-                if (ch == '.') continue;
-                // An ear twitch: the left ear's tip drops a cell for a moment.
-                if (earTwitch && row == 0 && col == Head[0].IndexOfAny(new[] { '#', 'm' })) continue;
-                Cell(c, ch switch { 'e' => ear, 'm' => mark, 'f' => face, _ => fur }, x, y, px, col, row);
-                if (ch is 'e' or 'f') continue;
-                // A lit outline keeps a black cat visible on a black island: along the top of top-facing cells,
-                // and down the outer side of side-facing ones (a strip per cell side, so the sides stay smooth).
-                float t = px * 0.32f;
-                bool top = row == 0 || Head[row - 1][col] == '.';
-                bool left = col == 0 || Head[row][col - 1] == '.';
-                bool right = col == 15 || Head[row][col + 1] == '.';
-                if (top) c.DrawRect(x + col * px, y + row * px, px + 0.05f, t, rim);
-                if (left) c.DrawRect(x + col * px, y + row * px, t, px + 0.05f, rim);
-                if (right) c.DrawRect(x + (col + 1) * px - t, y + row * px, t, px + 0.05f, rim);
-            }
-    }
-
     private static SKColor Mix(SKColor a, SKColor b, float k) => new(
         (byte)(a.Red + (b.Red - a.Red) * k), (byte)(a.Green + (b.Green - a.Green) * k), (byte)(a.Blue + (b.Blue - a.Blue) * k));
 
 
-    private static void DrawBall(SKCanvas c, float x, float y, float px, float a)
-    {
-        // Curled up: a round loaf with ear tips and a tail wrapped round.
-        using var fur = new SKPaint { IsAntialias = true, Color = Body.WithAlpha(G.A(a)) };
-        using var rim = new SKPaint { IsAntialias = true, Color = Rim.WithAlpha(G.A(a)), Style = SKPaintStyle.Stroke, StrokeWidth = px * 0.5f };
-        var r = SKRect.Create(x + px, y + 4 * px, 14 * px, 7 * px);
-        c.DrawRoundRect(r, 3.5f * px, 3.5f * px, fur);
-        c.DrawRoundRect(r, 3.5f * px, 3.5f * px, rim);
-        Cell(c, fur, x, y, px, 3, 3); Cell(c, fur, x, y, px, 4, 3); Cell(c, fur, x, y, px, 3, 2);
-        Cell(c, fur, x, y, px, 7, 3); Cell(c, fur, x, y, px, 8, 3); Cell(c, fur, x, y, px, 8, 2);
-        using var eye = new SKPaint { Color = Light(Body) ? FaceInk.WithAlpha(G.A(0.8f * a)) : G.Paper(0.8f * a) };
-        c.DrawRect(x + 4 * px, y + 6.5f * px, 2 * px, 0.6f * px, eye);
-        c.DrawRect(x + 7 * px, y + 6.5f * px, 2 * px, 0.6f * px, eye);
-    }
-
-    private static void Whiskers(SKCanvas c, float x, float y, float px, float a)
-    {
-        using var p = new SKPaint { IsAntialias = true, Color = G.Paper(0.55f * a), StrokeWidth = Math.Max(0.6f, px * 0.32f) };
-        float wy = y + 7.5f * px;
-        c.DrawLine(x - 0.2f * px, wy, x - 2.6f * px, wy - 0.6f * px, p);
-        c.DrawLine(x - 0.2f * px, wy + px, x - 2.6f * px, wy + 1.4f * px, p);
-        c.DrawLine(x + 16.2f * px, wy, x + 18.6f * px, wy - 0.6f * px, p);
-        c.DrawLine(x + 16.2f * px, wy + px, x + 18.6f * px, wy + 1.4f * px, p);
-    }
-
-    private static void DrawFace(SKCanvas c, CatFace face, float x, float y, float px, float a)
-    {
-        using var w = new SKPaint { Color = G.Paper(a) };
-        using var pink = new SKPaint { Color = Palette['p'].WithAlpha(G.A(a)) };
-        using var k = new SKPaint { Color = new SKColor(10, 10, 12, G.A(a)) };
-        // Eyes and mouth go dark on a light coat (or a light patch), so every face stays readable.
-        void P(SKPaint p, params int[] xy)
-        {
-            for (int i = 0; i + 1 < xy.Length; i += 2)
-            {
-                if (p == w) w.Color = Light(Under(xy[i], xy[i + 1])) ? FaceInk.WithAlpha(G.A(a)) : G.Paper(a);
-                Cell(c, p, x, y, px, xy[i], xy[i + 1]);
-            }
-        }
-        void Smile() => P(w, 7, 8, 8, 8, 6, 7, 9, 7);
-        // The girls' open eyes in pixels: a lash line, a coloured iris darker below, a highlight, blush, a small mouth.
-        if (_sp.Anime && face is CatFace.Open or CatFace.Surprised)
-        {
-            using var lash = new SKPaint { Color = FaceInk.WithAlpha(G.A(a)) };
-            using var iris = new SKPaint { Color = _sp.Iris.WithAlpha(G.A(a)) };
-            using var deep = new SKPaint { Color = Mix(_sp.Iris, SKColors.Black, 0.45f).WithAlpha(G.A(a)) };
-            using var shine = new SKPaint { Color = SKColors.White.WithAlpha(G.A(a)) };
-            using var blush = new SKPaint { Color = new SKColor(255, 130, 160).WithAlpha(G.A(0.85f * a)) };
-            using var lip = new SKPaint { Color = new SKColor(200, 80, 104).WithAlpha(G.A(a)) };
-            foreach (int ex in new[] { 4, 10 })
-            {
-                int outer = ex == 4 ? 3 : 12;
-                Cell(c, lash, x, y, px, ex, 5); Cell(c, lash, x, y, px, ex + 1, 5); Cell(c, lash, x, y, px, outer, 5);
-                Cell(c, shine, x, y, px, ex, 6); Cell(c, iris, x, y, px, ex + 1, 6);
-                Cell(c, iris, x, y, px, ex, 7); Cell(c, deep, x, y, px, ex + 1, 7);
-            }
-            Cell(c, blush, x, y, px, 3, 8); Cell(c, blush, x, y, px, 12, 8);
-            if (face == CatFace.Surprised) { Cell(c, lip, x, y, px, 7, 8); Cell(c, lip, x, y, px, 8, 8); Cell(c, lip, x, y, px, 7, 9); Cell(c, lip, x, y, px, 8, 9); }
-            else { Cell(c, lip, x, y, px, 7, 9); Cell(c, lip, x, y, px, 8, 9); Cell(c, lip, x, y, px, 6, 8); Cell(c, lip, x, y, px, 9, 8); }
-            return;
-        }
-        switch (face)
-        {
-            case CatFace.Open:
-                P(w, 4, 5, 5, 5, 4, 6, 5, 6, 10, 5, 11, 5, 10, 6, 11, 6);
-                Smile();
-                break;
-            case CatFace.Happy:
-                P(w, 3, 6, 4, 5, 5, 5, 6, 6, 9, 6, 10, 5, 11, 5, 12, 6);
-                P(w, 6, 8, 7, 9, 8, 8, 9, 9, 10, 8);
-                break;
-            case CatFace.Closed:
-                P(w, 3, 6, 4, 6, 5, 6, 10, 6, 11, 6, 12, 6);
-                P(w, 7, 8, 8, 8);
-                break;
-            case CatFace.Determined:
-                P(w, 3, 4, 4, 5, 12, 4, 11, 5, 5, 6, 10, 6);
-                P(w, 7, 8, 8, 8, 6, 8, 9, 8);
-                break;
-            case CatFace.XEyes:
-                P(w, 3, 5, 5, 5, 4, 6, 3, 7, 5, 7, 10, 5, 12, 5, 11, 6, 10, 7, 12, 7);
-                P(w, 6, 9, 7, 8, 8, 8, 9, 9);
-                break;
-            case CatFace.Spiral:
-                P(w, 3, 5, 4, 5, 5, 5, 3, 6, 5, 6, 3, 7, 4, 7, 10, 5, 11, 5, 12, 5, 10, 6, 12, 6, 10, 7, 11, 7, 12, 7);
-                P(w, 6, 9, 7, 8, 8, 9, 9, 8);
-                break;
-            case CatFace.Surprised:
-                P(w, 4, 4, 5, 4, 4, 5, 5, 5, 4, 6, 5, 6, 10, 4, 11, 4, 10, 5, 11, 5, 10, 6, 11, 6);
-                P(w, 7, 8, 8, 8, 7, 9, 8, 9);
-                break;
-            case CatFace.Grumpy:
-                P(w, 3, 4, 4, 4, 5, 5, 12, 4, 11, 4, 10, 5, 4, 6, 5, 6, 10, 6, 11, 6);
-                P(w, 6, 9, 7, 8, 8, 8, 9, 9);
-                break;
-            case CatFace.Love:
-                P(pink, 3, 5, 5, 5, 3, 6, 4, 6, 5, 6, 4, 7, 10, 5, 12, 5, 10, 6, 11, 6, 12, 6, 11, 7);
-                Smile();
-                break;
-            case CatFace.Droopy:
-                P(w, 3, 6, 4, 6, 5, 6, 10, 6, 11, 6, 12, 6, 4, 7, 11, 7);
-                P(w, 7, 9, 8, 9);
-                break;
-            case CatFace.Wink:
-                P(w, 4, 5, 5, 5, 4, 6, 5, 6, 10, 6, 11, 5, 12, 6);
-                Smile();
-                break;
-            case CatFace.Sing:
-            {
-                // Eyes shut happily; the mouth opens with the voice: a small line, a round "o", a big "O".
-                P(w, 3, 6, 4, 5, 5, 5, 6, 6, 9, 6, 10, 5, 11, 5, 12, 6);
-                if (SingOpen < 0.3f) P(w, 7, 8, 8, 8);
-                else if (SingOpen < 0.65f) { P(w, 7, 8, 8, 8, 7, 9, 8, 9); P(pink, 7, 9); }
-                else { P(w, 7, 7, 8, 7, 6, 8, 9, 8, 6, 9, 9, 9, 7, 10, 8, 10); P(pink, 7, 8, 8, 8, 7, 9, 8, 9); }
-                break;
-            }
-            case CatFace.Yawn:
-                P(w, 3, 6, 4, 6, 5, 6, 10, 6, 11, 6, 12, 6);
-                P(w, 7, 7, 8, 7, 6, 8, 9, 8, 6, 9, 9, 9, 7, 10, 8, 10);
-                P(pink, 7, 8, 8, 8, 7, 9, 8, 9);
-                break;
-            case CatFace.Shades:
-                P(k, 3, 5, 4, 5, 5, 5, 6, 5, 3, 6, 4, 6, 5, 6, 6, 6, 9, 5, 10, 5, 11, 5, 12, 5, 9, 6, 10, 6, 11, 6, 12, 6, 7, 5, 8, 5);
-                P(w, 4, 5, 10, 5);
-                Smile();
-                break;
-        }
-    }
-
     // ---------- worn things ----------
-
-    /// <summary>Parts drawn behind the head (a headphone band, a hat's back).</summary>
-    private static void DrawWornBehind(SKCanvas c, string? worn, float x, float y, float px, float a)
-    {
-        if (worn is not ("headphones" or "headset")) return;
-        using var band = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 1.3f * px, Color = Palette['g'].WithAlpha(G.A(a)) };
-        c.DrawArc(SKRect.Create(x + 0.5f * px, y - 2 * px, 15 * px, 12 * px), 180, 180, false, band);
-    }
-
-    /// <summary>The unlockable hats, in pixels, sitting on the head (row 0 is the top of the head).</summary>
-    private static void DrawHat(SKCanvas c, string hat, float x, float y, float px, float a, double t)
-    {
-        void Art(int col, int row, params string[] rows)
-        {
-            using var p = new SKPaint();
-            for (int r = 0; r < rows.Length; r++)
-                for (int i = 0; i < rows[r].Length; i++)
-                {
-                    char ch = rows[r][i];
-                    if (ch == '.') continue;
-                    p.Color = Palette[ch].WithAlpha(G.A(a));
-                    Cell(c, p, x, y, px, col + i, row + r);
-                }
-        }
-        switch (hat)
-        {
-            case "flower": Art(11, -2, ".p.", "pyp", ".p.", ".G."); break;
-            case "beanie": Art(3, -4, "....ww....", "...rrrr...", "..rrrrrr..", ".rrrrrrrr.", "wwwwwwwwww"); break;
-            case "bow": Art(4, -3, "pp....pp", "pppyyppp", "pp....pp"); break;
-            case "crown": Art(4, -4, "y..y..y", "yy.y.yy", "yyyyyyy", "yrybyry"); break;
-            case "wizard": Art(3, -7, ".....v....", "....vv....", "....vvv...", "...vvyvv..", "...vvvvv..", "..vvvvvvv.", "vvvvvvvvvv"); break;
-            case "halo":
-            {
-                float bob = MathF.Sin((float)t * 2) * 0.4f * px;
-                using var ring = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 0.9f * px, Color = Palette['y'].WithAlpha(G.A(a)) };
-                c.DrawOval(SKRect.Create(x + 3.5f * px, y - 3.6f * px + bob, 9 * px, 2.2f * px), ring);
-                break;
-            }
-        }
-    }
-
-    private static void DrawWorn(SKCanvas c, string? worn, float x, float y, float px, float a, double t)
-    {
-        if (worn == null) return;
-        SKPaint Pal(char ch, float k = 1) => new() { IsAntialias = false, Color = Palette[ch].WithAlpha(G.A(a * k)) };
-        void Rows(SKPaint p, int col, int row, params string[] rows)
-        {
-            for (int r = 0; r < rows.Length; r++)
-                for (int i = 0; i < rows[r].Length; i++)
-                    if (rows[r][i] != '.') Cell(c, p, x, y, px, col + i, row + r);
-        }
-        switch (worn)
-        {
-            case "headphones":
-            case "headset":
-            case "neckphones":
-            {
-                using var cup = Pal('d');
-                using var pad = Pal(worn == "headset" ? 'c' : 'v');
-                int r0 = worn == "neckphones" ? 9 : 4;
-                Rows(cup, -1, r0, "##", "##", "##", "##");
-                Rows(cup, 15, r0, "##", "##", "##", "##");
-                Rows(pad, -1, r0 + 1, "#.", "#.");
-                Rows(pad, 16, r0 + 1, ".#", ".#");
-                if (worn == "headset")
-                {
-                    using var boom = Pal('s');
-                    Rows(boom, 2, 8, "#....", ".###.", "....#");
-                }
-                break;
-            }
-            case "hardhat":
-            {
-                using var hat = Pal('y');
-                using var dark = Pal('o');
-                Rows(hat, 3, -3, "...######...", ".##########.", "############");
-                Rows(dark, 2, 0, "##############");
-                break;
-            }
-            case "glasses":
-            {
-                using var f = Pal('w', 0.9f);
-                Rows(f, 3, 4, "####..####", "#..####..#", "####..####");
-                break;
-            }
-            case "partyhat":
-            {
-                using var hat = Pal('p');
-                using var dot = Pal('y');
-                Rows(hat, 6, -5, "..#.", ".##.", ".###", "####");
-                Rows(dot, 7, -6, "#");
-                break;
-            }
-            case "tie":
-            {
-                using var tie = Pal('r');
-                Rows(tie, 7, 10, "##", ".#", "##");
-                break;
-            }
-            case "pawmouth":
-            {
-                using var paw = new SKPaint { Color = Rim.WithAlpha(G.A(a)) };
-                Rows(paw, 6, 7, ".##.", "####", "####");
-                break;
-            }
-            case "pawears":
-            {
-                using var paw = new SKPaint { Color = Rim.WithAlpha(G.A(a)) };
-                Rows(paw, -1, 1, "##", "###", "##");
-                Rows(paw, 14, 1, ".##", "###", ".##");
-                break;
-            }
-            case "pawsup":
-            {
-                using var paw = new SKPaint { Color = Rim.WithAlpha(G.A(a)) };
-                float lift = MathF.Abs(MathF.Sin((float)t * 4));
-                c.Save(); c.Translate(0, -lift * px);
-                Rows(paw, 2, 10, "###", "###");
-                Rows(paw, 11, 10, "###", "###");
-                c.Restore();
-                break;
-            }
-        }
-    }
 
     // ---------- props beside, particles, bubble ----------
 

@@ -76,8 +76,8 @@ public sealed class SettingsStore
     // The pixel cat
     public bool Notifications { get; set; } = true;            // mirror Windows notifications on the island
     public bool SystemHud { get; set; } = true;               // volume and brightness bar in the pill
-    public bool EngineC3E { get; set; } = true;               // the surface engine (caching and pacing, same look)
-    public bool EngineZ3R { get; set; } = true;               // the app engine (partial frames, rest mode, memory trim)
+    public bool SettingsNarrow { get; set; }                  // the settings window's sidebar is folded to icons
+    public string PowerMode { get; set; } = "";               // CX2's mode: performance | balanced; empty: picked from the PC's memory at first start
     public string CustomImage { get; set; } = "";             // the Custom surface: an image, or a gradient of two colours
     public string CustomColor1 { get; set; } = "#2A1B4D";
     public string CustomColor2 { get; set; } = "#0E3C5C";
@@ -103,6 +103,21 @@ public sealed class SettingsStore
     public string CompanionSpecies { get; set; } = "cat";     // which companion lives on the island
     public string CompanionSkin { get; set; } = "natural";    // its coat
     public string CompanionOutfit { get; set; } = "none";
+    public bool CompanionDance { get; set; } = true;
+    public bool ChatOn { get; set; } = true;                  // the Chat tab (needs the user's own Gemini key)
+    public string ChatKey { get; set; } = "";                 // the Gemini key, encrypted with DPAPI (Secret)
+    public string ChatModel { get; set; } = "";               // the Gemini model picked for the key
+    public bool ChatContext { get; set; }                     // tell it what kind of app you're in (never titles)
+    public string ChatCurrency { get; set; } = "";            // prices in this currency (ISO code); empty: Windows' region
+    public string CompanionName { get; set; } = "";          // its name, for its bubbles and level-ups
+    public string YourName { get; set; } = "";               // what it calls you
+    public string PetSnackDay { get; set; } = "";
+    public int PetSnacksToday { get; set; }
+    public int PetPlayToday { get; set; }
+    public string ChatUsageDay { get; set; } = "";           // Gemini use today (Google's day: Pacific time)
+    public int ChatRequestsToday { get; set; }
+    public long ChatTokensToday { get; set; }
+    public bool ChatLimitHit { get; set; }                    // Google said "too many" today
     public bool CompanionOnBar { get; set; }                  // it jumped down to the taskbar (3 quick clicks), see BarPet
     public string CursorSkin { get; set; } = "";              // "" (Windows' own) | soft | sharp | neon | sword, see CursorSkins
     public int CursorSize { get; set; } = 100;                // percent of the normal pointer size
@@ -143,7 +158,9 @@ public sealed class SettingsStore
     public List<PinnedApp> LauncherApps { get; set; } = new();
     public List<string> Shelf { get; set; } = new();
 
-    private static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "cacad");
+    // CACAD_DATA: another folder for everything cacad keeps, so a test never touches the real one.
+    private static readonly string? OtherDir = Environment.GetEnvironmentVariable("CACAD_DATA");
+    private static string Dir => OtherDir is { Length: > 0 } d ? d : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "cacad");
     public static string DataDir { get { Directory.CreateDirectory(Dir); return Dir; } }
     private static string FilePath => Path.Combine(Dir, "settings.json");
 

@@ -111,11 +111,14 @@ public sealed class Updater
             string? want = sums.Split('\n').Select(l => l.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
                 .Where(p => p.Length == 2 && p[1].TrimStart('*') == AssetName).Select(p => p[0].ToLowerInvariant()).FirstOrDefault();
             if (want == null) throw new InvalidDataException("no hash listed for " + AssetName);
-            byte[] exe = await Fetch(rel.exeUrl);
-            string got = Convert.ToHexString(SHA256.HashData(exe)).ToLowerInvariant();
-            if (got != want) throw new InvalidDataException("hash mismatch");
-            string path = Path.Combine(UpdateDir, $"cacad-{v}.exe");
-            await File.WriteAllBytesAsync(path, exe);
+            // Straight to the disk: the exe is far too big to hold in memory on a small PC. It only gets its real
+            // name once its hash is right.
+            string path = Path.Combine(UpdateDir, $"cacad-{v}.exe"), part = path + ".part";
+            await FetchTo(rel.exeUrl, part);
+            string got;
+            await using (var f = File.OpenRead(part)) got = Convert.ToHexString(await SHA256.HashDataAsync(f)).ToLowerInvariant();
+            if (got != want) { File.Delete(part); throw new InvalidDataException("hash mismatch"); }
+            File.Move(part, path, true);
             _ready = (rel.version, path, rel.page);
             if (now) { Apply(); return; }
             Set($"Version {v} is ready · installs when you step away.");
@@ -226,6 +229,17 @@ public sealed class Updater
         // GitHub redirects asset downloads to its own storage; make sure we ended up there.
         if (resp.RequestMessage?.RequestUri is { } final && !Trusted(final)) throw new InvalidDataException("redirected to " + final.Host);
         return await resp.Content.ReadAsByteArrayAsync();
+    }
+
+    private static async Task FetchTo(string url, string path)
+    {
+        if (TestDir != null) { File.Copy(Path.Combine(TestDir, Path.GetFileName(new Uri(url).LocalPath)), path, true); return; }
+        if (!Trusted(new Uri(url))) throw new InvalidDataException("untrusted host " + new Uri(url).Host);
+        using var resp = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
+        resp.EnsureSuccessStatusCode();
+        if (resp.RequestMessage?.RequestUri is { } final && !Trusted(final)) throw new InvalidDataException("redirected to " + final.Host);
+        await using var to = File.Create(path);
+        await resp.Content.CopyToAsync(to);
     }
 
     private static bool Trusted(Uri u) => u.Scheme == "https" &&

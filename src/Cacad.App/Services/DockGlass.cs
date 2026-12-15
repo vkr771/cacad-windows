@@ -9,10 +9,11 @@ namespace Cacad;
 /// bar, so the desktop is what's behind it).</summary>
 internal sealed partial class DockWindow
 {
-    private string? GlassStyle => _d.Settings.TaskbarStyle is "frosted" or "liquid" or "prism" ? _d.Settings.TaskbarStyle : null;
+    private string? GlassStyle => _d.Settings.TaskbarStyle is "frosted" or "liquid" or "prism" ? CX2.Refract ? _d.Settings.TaskbarStyle : "frosted" : null;
 
     private GlassBackdrop? _glass;
     private double _glassAt = -9;
+    private byte[] _alpha = Array.Empty<byte>();
     private int _shapeGen, _glassVersion = -1;
     private long _shapeHash;
     private readonly Dictionary<(string, int, int, int, int, int, int), (SKImage Img, SKRect Area)> _lenses = new();
@@ -32,17 +33,21 @@ internal sealed partial class DockWindow
         }
         _glass.Swap();
         if (_glass.Version != _glassVersion) { _glassVersion = _glass.Version; ClearLenses(); _dirty = true; }
-        double every = _glass.Unchanged > 4 ? 2.0 : 0.6;
+        double every = CX2.Balanced ? _glass.Unchanged > 2 ? 6 : 2 : _glass.Unchanged > 4 ? 2.0 : 0.6;
         if (moving || _glass.Busy || _bits == IntPtr.Zero || now - _glassAt < every) return;
         _glassAt = now;
         int n = _bw * _bh;
-        var alpha = new byte[n];
+        // The worker is done with it whenever we get here, so one buffer does for every look.
+        if (_alpha.Length != n) _alpha = new byte[n];
+        var alpha = _alpha;
         unsafe
         {
             byte* px = (byte*)_bits;
             for (int i = 0; i < n; i++) alpha[i] = px[i * 4 + 3];
         }
-        _glass.Request(new Rectangle(Left, Top, _bw, _bh), _screen, alpha, _bw, _bh, _shapeGen, () => Volatile.Read(ref _shapeGen));
+        // A row covers only the middle of its window: look there (and a little past it, for the blur), not at all of it.
+        Rectangle? focus = FreeType ? null : Rectangle.FromLTRB(Math.Max(0, (int)_leftB.Left - 120), 0, Math.Min(_bw, (int)_rightB.Right + 120), _bh);
+        _glass.Request(new Rectangle(Left, Top, _bw, _bh), _screen, alpha, _bw, _bh, _shapeGen, () => Volatile.Read(ref _shapeGen), focus);
     }
 
     /// <summary>Called by Paint with a fingerprint of the bar's shape: a capture taken across a change is dropped.</summary>
@@ -151,6 +156,7 @@ internal sealed partial class DockWindow
         _glass?.Dispose();
         _glass = null;
         ClearLenses();
+        _alpha = Array.Empty<byte>();
     }
 }
 
@@ -158,8 +164,8 @@ internal sealed partial class DockWindow
 internal static class Wallpaper
 {
     private static readonly object Lock = new();
-    private static SKBitmap? _screen;
-    private static (string, DateTime, int, int, string) _key;
+    private static SKBitmap? _strip;   // just the part behind the bar: the whole screen of it would be 8 MB and more
+    private static (string, DateTime, Rectangle, Rectangle, string) _key;
 
     /// <summary>The wallpaper under <paramref name="r"/> (screen pixels), a new bitmap the caller disposes.</summary>
     public static SKBitmap? Under(Rectangle r)
@@ -169,34 +175,32 @@ internal static class Wallpaper
             var mon = Screen.PrimaryScreen!.Bounds;
             lock (Lock)
             {
-                var full = Current(mon);
-                if (full == null) return null;
-                var bmp = new SKBitmap(r.Width, r.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
-                using var c = new SKCanvas(bmp);
-                c.Clear(SKColors.Black);
-                c.DrawBitmap(full, mon.Left - r.Left, mon.Top - r.Top);
-                return bmp;
+                return Current(mon, r)?.Copy();
             }
         }
         catch { return null; }
     }
 
-    private static SKBitmap? Current(Rectangle mon)
+    /// <summary>Lets go of it (the bar is off).</summary>
+    public static void LetGo() { lock (Lock) { _strip?.Dispose(); _strip = null; } }
+
+    private static SKBitmap? Current(Rectangle mon, Rectangle r)
     {
         string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"Microsoft\Windows\Themes\TranscodedWallpaper");
         if (!File.Exists(path)) path = Configured() ?? "";
         if (!File.Exists(path)) return null;
         string style = "10";
         try { style = Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Control Panel\Desktop", "WallpaperStyle", "10") as string ?? "10"; } catch { }
-        var key = (path, File.GetLastWriteTimeUtc(path), mon.Width, mon.Height, style);
-        if (_screen != null && key == _key) return _screen;
+        var key = (path, File.GetLastWriteTimeUtc(path), mon, r, style);
+        if (_strip != null && key == _key) return _strip;
         using var img = SKBitmap.Decode(path);
         if (img == null) return null;
-        _screen?.Dispose();
-        _screen = new SKBitmap(mon.Width, mon.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
-        using (var c = new SKCanvas(_screen))
+        _strip?.Dispose();
+        _strip = new SKBitmap(r.Width, r.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+        using (var c = new SKCanvas(_strip))
         {
             c.Clear(SKColors.Black);
+            c.Translate(mon.Left - r.Left, mon.Top - r.Top);
             float sw = mon.Width, sh = mon.Height, iw = img.Width, ih = img.Height;
             SKRect dst = style switch
             {
@@ -209,7 +213,7 @@ internal static class Wallpaper
             c.DrawImage(si, dst, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
         }
         _key = key;
-        return _screen;
+        return _strip;
     }
 
     private static SKRect Fit(float iw, float ih, float sw, float sh, float k) => SKRect.Create((sw - iw * k) / 2, (sh - ih * k) / 2, iw * k, ih * k);

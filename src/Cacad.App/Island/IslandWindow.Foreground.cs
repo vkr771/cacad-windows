@@ -28,7 +28,7 @@ public sealed partial class IslandWindow
             // may have been behind the island): what glass remembers under the island is out of date.
             bool overlaps = evt != 0x0003 || (GetWindowRect(hwnd, out var wr) && wr.Left < Left + _bmpW && wr.Right > Left && wr.Top < Top + _bmpH && wr.Bottom > Top);
             if (overlaps) _glass?.SceneChanged();
-            C3E.Kick();
+            CX2.Kick();
             _fgLooks = 0;
             _fgLook.Stop();
             _fgLook.Interval = 140;

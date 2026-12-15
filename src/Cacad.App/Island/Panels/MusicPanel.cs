@@ -71,7 +71,7 @@ public sealed class MusicPanel : IslandPanel
         {
             // The cover squeezed to six columns and stretched across the card paints its streaks; it drifts slowly.
             float col = (f.W + 40) / 5.4f, drift = MathF.Sin((float)f.T / 2.6f) * 0.8f, left = -20 - (0.2f + drift * 0.3f) * col;
-            if (Host.Settings.MusicBackground == "flow")
+            if (Host.Settings.MusicBackground == "flow" && !CX2.Balanced)
                 _flow.Draw(c, SKRect.Create(-12, -6, f.W + 24, h + 12), art.Palette, amb, f.T, _playK);
             else
                 using (var p = new SKPaint { IsAntialias = true, Color = SKColors.White.WithAlpha(G.A(amb)) })
@@ -112,14 +112,14 @@ public sealed class MusicPanel : IslandPanel
         c.Scale(scale * Math.Max(0.001f, MathF.Cos(flip * MathF.PI / 180f)), scale);
         c.Translate(-cxA, -cyA);
         var cover = SKRect.Create(22, 32, 74, 74);
-        if (M.Art != null) _cover.Draw(c, M.Art.Image, cover, 14, a, Host.Settings.CoverMotion, f.T, _playK, IslandWindow.Instance?.Loopback.Level(0) ?? 0);
+        if (M.Art != null) _cover.Draw(c, M.Art.Image, cover, 14, a, CX2.Cover(Host.Settings.CoverMotion), f.T, _playK, IslandWindow.Instance?.Loopback.Level(0) ?? 0);
         else
         {
             G.Fill(c, cover, 14, G.White(0.1f * a));
             Icons.Draw(c, "music", cover.MidX, cover.MidY, 28, G.Paper(0.5f * a));
         }
         float dim = 0.45f * (1 - _playK);
-        if (dim > 0) G.Fill(c, cover, Host.Settings.CoverMotion == "vinyl" ? 37 : 14, G.Black(dim * a));
+        if (dim > 0) G.Fill(c, cover, CX2.Cover(Host.Settings.CoverMotion) == "vinyl" ? 37 : 14, G.Black(dim * a));
         c.Restore();
 
         // The source badge, ringed in the surface colour.

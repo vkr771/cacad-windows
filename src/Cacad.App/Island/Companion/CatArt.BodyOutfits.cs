@@ -12,6 +12,7 @@ public static partial class CatArt
     /// (ox: the torso's sway; ty/by: its top and bottom; dir: which way it walks.)</summary>
     private static void OutfitBehindBody(SKCanvas c, float a, double t, float ox, float ty, float by, float dir)
     {
+        ThemeBehindBody(c, a, t, ox, ty, by, dir);
         switch (_outfit)
         {
             case "hero" or "crown" or "bat":
@@ -92,7 +93,8 @@ public static partial class CatArt
         float cx = 8 + ox;
 
         c.Save();
-        c.ClipPath(torso, antialias: true);
+        c.ClipPath(torso, antialias: !_hard);
+        ThemeCloth(c, a, cx, ty, by);
         switch (_outfit)
         {
             case "cowboy":
@@ -222,6 +224,7 @@ public static partial class CatArt
         }
         c.Restore();
 
+        ThemeOver(c, a, t, cx, ty, by);
         // Over the clothes, not clipped: buckles, badges, bows, a garland, the swim ring.
         switch (_outfit)
         {
@@ -346,7 +349,7 @@ public static partial class CatArt
         "astronaut" => new SKColor(220, 222, 230),
         "wizard" => new SKColor(76, 56, 120),
         "summer" => Palette['c'],
-        _ => null,
+        _ => ThemeBoots,
     };
 
     /// <summary>Fill the whole clip (the torso) with a colour.</summary>

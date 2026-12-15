@@ -27,6 +27,10 @@ internal sealed class PreviewPicker : Control
     private int _hover = -1;
     private PointF _mouse;
     private SKBitmap? _canvas;
+    private readonly HashSet<int> _drawn = new();   // the cards the canvas has
+
+    /// <summary>Being photographed for scrolling: the cards as they were last drawn will do.</summary>
+    public static bool Still;
 
     public string Value { get; private set; }
     public event Action<string>? Changed;
@@ -50,12 +54,14 @@ internal sealed class PreviewPicker : Control
         _timer.Tick += (_, _) =>
         {
             // Animate only while someone can see it.
-            if (FindForm() is { Visible: true, WindowState: not FormWindowState.Minimized }) Invalidate();
+            if (!Visible || FindForm() is not { Visible: true, WindowState: not FormWindowState.Minimized }) return;
+            Invalidate();
+            DrawAhead();
         };
         _timer.Start();
     }
 
-    public void SetValue(string v) { Value = v; Invalidate(); }
+    public void SetValue(string v) { Value = v; _drawn.Clear(); Invalidate(); }
 
     private void LayoutCards(float width)
     {
@@ -80,23 +86,46 @@ internal sealed class PreviewPicker : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         if (Width <= 0 || Height <= 0) return;
+        Render(i => e.ClipRectangle.IntersectsWith(Rectangle.Ceiling(_rects[i])) && !(Still && _drawn.Contains(i)));   // only the cards that show
+        if (_canvas == null) return;
+        using var bmp = new Bitmap(Width, Height, Width * 4, System.Drawing.Imaging.PixelFormat.Format32bppPArgb, _canvas.GetPixels());
+        e.Graphics.DrawImageUnscaled(bmp, 0, 0);
+    }
+
+    private static DateTime _ahead;
+
+    /// <summary>Draws a card that hasn't been on screen yet, now and then, so that scrolling to it finds it ready.</summary>
+    private void DrawAhead()
+    {
+        if (Width <= 0 || Height <= 0 || _drawn.Count >= _items.Length || (DateTime.UtcNow - _ahead).TotalMilliseconds < 50) return;
+        int next = Enumerable.Range(0, _items.Length).First(i => !_drawn.Contains(i));
+        Render(i => i == next);
+        _ahead = DateTime.UtcNow;
+    }
+
+    private void Render(Func<int, bool> which)
+    {
         LayoutCards(Width);
         if (_canvas == null || _canvas.Width != Width || _canvas.Height != Height)
         {
             _canvas?.Dispose();
             _canvas = new SKBitmap(Width, Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+            _canvas.Erase(new SKColor((uint)Ui.Card.ToArgb()));
+            _drawn.Clear();
         }
         double now = _clock.Elapsed.TotalSeconds;
         float dt = (float)Math.Clamp(now - _last, 0.001, 0.1);
         _last = now;
-
-        using (var c = new SKCanvas(_canvas))
+        using var c = new SKCanvas(_canvas);
+        using var bare = new SKPaint { Color = new SKColor((uint)Ui.Card.ToArgb()) };
+        for (int i = 0; i < _items.Length; i++)
         {
-            c.Clear(new SKColor((uint)Ui.Card.ToArgb()));
-            for (int i = 0; i < _items.Length; i++) DrawCard(c, i, _rects[i], (float)now, dt);
+            if (!which(i)) continue;
+            var r = _rects[i];
+            c.DrawRect(r.X - 1, r.Y - 1, r.Width + 2, r.Height + 2, bare);
+            DrawCard(c, i, r, (float)now, dt);
+            _drawn.Add(i);
         }
-        using var bmp = new Bitmap(Width, Height, Width * 4, System.Drawing.Imaging.PixelFormat.Format32bppPArgb, _canvas.GetPixels());
-        e.Graphics.DrawImageUnscaled(bmp, 0, 0);
     }
 
     private void DrawCard(SKCanvas c, int i, RectangleF rf, float t, float dt)
@@ -264,6 +293,7 @@ internal sealed class PreviewPicker : Control
         int i = _rects.FindIndex(r => r.Contains(e.Location));
         if (i < 0 || _items[i].value == Value || (LockedUntil?.Invoke(_items[i].value) ?? 0) > 0) return;
         Value = _items[i].value;
+        _drawn.Clear();
         Invalidate();
         Changed?.Invoke(Value);
     }

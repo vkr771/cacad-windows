@@ -8,34 +8,54 @@ namespace Cacad;
 /// move (and leave when they settle), so a window full of controls costs nothing when nothing moves.</summary>
 internal static class UiAnim
 {
-    private static readonly System.Windows.Forms.Timer Timer = new() { Interval = 15 };
+    // The display's own clock, as the island has: a timer's ticks are too coarse and fall between the frames.
+    private static readonly Clock Ticker = new();
     private static readonly HashSet<Func<bool>> Steps = new();
     private static DateTime _last = DateTime.UtcNow;
     public static float Dt { get; private set; } = 1 / 60f;
 
-    static UiAnim()
+    private sealed class Clock : NativeWindow
     {
-        Timer.Tick += (_, _) =>
+        private VsyncPump? _pump;
+        public bool On => _pump?.Running == true;
+
+        public void Start()
         {
-            var now = DateTime.UtcNow;
-            Dt = (float)Math.Clamp((now - _last).TotalSeconds, 0.001, 0.05);
-            _last = now;
-            foreach (var step in Steps.ToList())
+            if (_pump == null)
             {
-                // A step whose control is gone (its window closed mid-animation) throws: drop it, or it would throw
-                // on every tick from then on.
-                bool more;
-                try { more = step(); } catch { more = false; }
-                if (!more) Steps.Remove(step);
+                CreateHandle(new CreateParams { Caption = "cacad ui clock", Parent = (IntPtr)(-3) });   // HWND_MESSAGE: never seen
+                _pump = new VsyncPump(Handle);
             }
-            if (Steps.Count == 0) Timer.Stop();
-        };
+            _pump.Run();
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg != VsyncPump.WM_FRAME) { base.WndProc(ref m); return; }
+            try { Tick(); if (Steps.Count == 0) _pump!.Pause(); }
+            finally { _pump!.Done(); }
+        }
+    }
+
+    private static void Tick()
+    {
+        var now = DateTime.UtcNow;
+        Dt = (float)Math.Clamp((now - _last).TotalSeconds, 0.001, 0.05);
+        _last = now;
+        foreach (var step in Steps.ToList())
+        {
+            // A step whose control is gone (its window closed mid-animation) throws: drop it, or it would throw
+            // on every tick from then on.
+            bool more;
+            try { more = step(); } catch { more = false; }
+            if (!more) Steps.Remove(step);
+        }
     }
 
     /// <summary>Run <paramref name="step"/> every frame until it returns false.</summary>
     public static void Run(Func<bool> step)
     {
-        if (Steps.Add(step) && !Timer.Enabled) { _last = DateTime.UtcNow; Timer.Start(); }
+        if (Steps.Add(step) && !Ticker.On) { _last = DateTime.UtcNow; Ticker.Start(); }
     }
 
     /// <summary>Exponential ease of <paramref name="v"/> toward <paramref name="to"/>; true while still moving.</summary>
@@ -127,7 +147,7 @@ internal sealed class PillButton : Control
         g.SmoothingMode = SmoothingMode.AntiAlias;
         float shrink = _press * Dpi.F(1.2f);
         var r = new RectangleF(0.5f + shrink, 0.5f + shrink, Width - 1 - shrink * 2, Height - 1 - shrink * 2);
-        Color fill = Primary ? Mix(Ui.Violet, Color.White, 0.12f * _hover) : Mix(Ui.Knob, Color.FromArgb(78, 78, 86), _hover);
+        Color fill = Primary ? Mix(Ui.Blue, Color.White, 0.12f * _hover) : Mix(Ui.Knob, Color.FromArgb(78, 78, 86), _hover);
         using (var path = Ui.Round(r, r.Height / 2)) using (var b = new SolidBrush(fill)) g.FillPath(b, path);
         var fg = Primary ? Color.White : Ui.Text;
         int x = 0;
@@ -150,7 +170,7 @@ internal sealed class PillButton : Control
     }
 }
 
-/// <summary>The island's surfaces as a grid of colour swatches; the ring glides to the one you pick.</summary>
+/// <summary>The island's surfaces, each as it really looks; hover one to see it move. The ring glides to the one you pick.</summary>
 internal sealed class SurfaceGrid : Control
 {
     private readonly Theme[] _themes;
@@ -175,31 +195,89 @@ internal sealed class SurfaceGrid : Control
     private void LayoutTiles()
     {
         _tiles.Clear();
-        float gap = Dpi.F(10), min = Dpi.F(82), labelH = Dpi.F(20);
+        float gap = Dpi.F(10), min = Dpi.F(104), labelH = Dpi.F(20);
         int per = Math.Max(1, (int)((Width + gap) / (min + gap)));
-        float w = (Width - gap * (per - 1)) / per, h = w * 0.58f;
+        float m = Dpi.F(4);   // room for the ring round the outer ones
+        float w = (Width - 2 * m - gap * (per - 1)) / per, h = w * 0.58f;
         for (int i = 0; i < _themes.Length; i++)
-            _tiles.Add(new RectangleF(i % per * (w + gap), i / per * (h + labelH + gap), w, h));
+            _tiles.Add(new RectangleF(m + i % per * (w + gap), m + i / per * (h + labelH + gap), w, h));
         int rows = (_themes.Length + per - 1) / per;
-        int need = (int)Math.Ceiling(rows * (h + labelH + gap));
+        int need = (int)Math.Ceiling(m + rows * (h + labelH + gap));
         if (Height != need) Height = need;
     }
 
     protected override void OnResize(EventArgs e) { base.OnResize(e); LayoutTiles(); _ringSet = false; }
 
-    private static (Color a, Color b) Colours(Theme t)
+    // ---------- the pictures ----------
+
+    private readonly Dictionary<int, Bitmap> _pics = new();
+    private readonly HashSet<int> _stale = new();
+    private double _clock = 8, _shown, _cost;   // where the moving ones are, how long the hovered one's picture is up, and what drawing it took
+
+    private Theme Now(int i) => _themes[i].Id is "custom" or "album" ? Themes.Get(_themes[i].Id) : _themes[i];
+
+    /// <summary>Draws the picture of <paramref name="id"/> again (what it shows has changed).</summary>
+    public void Redraw(string id)
     {
-        Color C(SKColor s) => Color.FromArgb(255, s.Red, s.Green, s.Blue);
-        return t.Id switch
+        int i = Array.FindIndex(_themes, t => t.Id == id);
+        if (i >= 0) { _stale.Add(i); Fill(); }
+    }
+
+    /// <summary>Moves the ring without anyone having clicked.</summary>
+    public void Select(string id) { Value = id; Animate(); }
+
+    private void Draw(int i)
+    {
+        if (i >= _tiles.Count) return;
+        int w = (int)_tiles[i].Width, h = (int)_tiles[i].Height;
+        if (w < 8 || h < 8) return;
+        if (!_pics.TryGetValue(i, out var bmp) || bmp.Width != w || bmp.Height != h)
         {
-            "glass" => (Color.FromArgb(70, 74, 84), Color.FromArgb(38, 40, 46)),
-            "liquid" => (Color.FromArgb(96, 110, 140), Color.FromArgb(30, 34, 44)),
-            "prism" => (Color.FromArgb(120, 90, 160), Color.FromArgb(40, 90, 120)),
-            "album" => (Color.FromArgb(200, 80, 120), Color.FromArgb(60, 70, 180)),
-            "custom" => (C(CustomSurface.Color1), C(CustomSurface.Color2)),
-            "black" or "graphite" => (C(t.Fill), PillButton.Mix(C(t.Fill), Color.White, 0.08f)),
-            _ => (PillButton.Mix(C(t.Fill), C(t.Accent), 0.55f), C(t.Fill)),
-        };
+            bmp?.Dispose();
+            _pics[i] = bmp = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
+        }
+        var data = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
+        try
+        {
+            using var s = SKSurface.Create(new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Premul), data.Scan0, data.Stride);
+            SurfacePreview.Draw(s.Canvas, Now(i), w, h, Dpi.Scale, CX2.SurfaceTime(_clock));
+            s.Canvas.Flush();
+        }
+        finally { bmp.UnlockBits(data); }
+        _stale.Remove(i);
+        InvalidateTile(i);
+    }
+
+    private void InvalidateTile(int i) => Invalidate(Rectangle.Inflate(Rectangle.Ceiling(_tiles[i]), Dpi.S(5), Dpi.S(5)));
+
+    /// <summary>The pictures still missing, one a frame, so the page opens at once.</summary>
+    private void Fill() => UiAnim.Run(FillStep);
+
+    private bool FillStep()
+    {
+        if (IsDisposed || !Visible) return false;
+        int i = Enumerable.Range(0, _themes.Length).FirstOrDefault(n => _stale.Contains(n) || !_pics.ContainsKey(n), -1);
+        if (i < 0) return false;
+        Draw(i);
+        return true;
+    }
+
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        base.OnVisibleChanged(e);
+        if (!Visible) return;
+        for (int i = 0; i < _themes.Length; i++) if (_themes[i].Id is "album") _stale.Add(i);   // (another song, perhaps)
+        Fill();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            foreach (var b in _pics.Values) b.Dispose();
+            _pics.Clear();
+        }
+        base.Dispose(disposing);
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -212,20 +290,20 @@ internal sealed class SurfaceGrid : Control
             var t = _themes[i];
             var r = _tiles[i];
             _hover.TryGetValue(i, out float hk);
-            var rr = RectangleF.Inflate(r, -Dpi.F(2) * (1 - hk) + Dpi.F(0.5f) * hk, -Dpi.F(2) * (1 - hk) + Dpi.F(0.5f) * hk);
-            var (a, b) = Colours(t);
-            using (var path = Ui.Round(rr, Dpi.F(10)))
-            using (var brush = new LinearGradientBrush(rr, a, b, 35f))
+            if (_pics.TryGetValue(i, out var pic))
             {
+                if (hk < 0.01f) g.DrawImage(pic, (int)r.X, (int)r.Y, pic.Width, pic.Height);
+                else
+                {
+                    g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+                    g.DrawImage(pic, RectangleF.Inflate(new RectangleF((int)r.X, (int)r.Y, pic.Width, pic.Height), Dpi.F(1.5f) * hk, Dpi.F(1) * hk));
+                }
+            }
+            else
+            {
+                using var path = Ui.Round(r, Dpi.F(10));
+                using var brush = new SolidBrush(Color.FromArgb(255, t.Fill.Red, t.Fill.Green, t.Fill.Blue));
                 g.FillPath(brush, path);
-                if (t.Accent != SKColors.White && !t.IsGlass)
-                    using (var dot = new SolidBrush(Color.FromArgb(t.Accent.Red, t.Accent.Green, t.Accent.Blue)))
-                        g.FillEllipse(dot, rr.Right - Dpi.F(16), rr.Top + Dpi.F(8), Dpi.F(7), Dpi.F(7));
-                if (t.IsGlass)
-                    using (var sheen = new LinearGradientBrush(rr, Color.FromArgb(70, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), 90f))
-                        g.FillPath(sheen, path);
-                using var pen = new Pen(Color.FromArgb(40, 255, 255, 255));
-                g.DrawPath(pen, path);
             }
             bool on = t.Id == Value;
             TextRenderer.DrawText(g, t.Name, Font, new Rectangle((int)r.X - 4, (int)(r.Bottom + Dpi.F(3)), (int)r.Width + 8, Dpi.S(16)),
@@ -238,7 +316,7 @@ internal sealed class SurfaceGrid : Control
             var target = RectangleF.Inflate(_tiles[sel], Dpi.F(3), Dpi.F(3));
             if (!_ringSet) { _ring = target; _ringSet = true; }
             using var path = Ui.Round(_ring, Dpi.F(12));
-            using var pen = new Pen(Ui.Violet, Dpi.F(2));
+            using var pen = new Pen(Ui.Blue, Dpi.F(2));
             g.DrawPath(pen, path);
         }
     }
@@ -260,8 +338,22 @@ internal sealed class SurfaceGrid : Control
             moving |= UiAnim.Ease(ref x, target.X, 13) | UiAnim.Ease(ref y, target.Y, 13) | UiAnim.Ease(ref w, target.Width, 13) | UiAnim.Ease(ref h, target.Height, 13);
             _ring = new RectangleF(x, y, w, h);
         }
+        // The one under the pointer moves the way it does on the island.
+        if (_over >= 0 && SurfacePreview.Moves(_themes[_over]))
+        {
+            _clock += UiAnim.Dt;
+            _shown += UiAnim.Dt;
+            if (_shown >= Math.Max(1 / 30.0, 3 * _cost))   // (the island draws on this thread too: leave it most of the time)
+            {
+                long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                Draw(_over);
+                _cost = System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalSeconds;
+                _shown = 0;
+            }
+            if (!moving) return true;   // (only its picture changed)
+        }
         Invalidate();
-        return moving;
+        return moving || (_over >= 0 && SurfacePreview.Moves(_themes[_over]));
     });
 
     protected override void OnMouseMove(MouseEventArgs e)
@@ -279,99 +371,6 @@ internal sealed class SurfaceGrid : Control
         Value = _themes[i].Id;
         Animate();
         Changed?.Invoke(Value);
-    }
-}
-
-/// <summary>The settings sidebar's list: an icon and a name per page, and a highlight that glides to the one chosen.</summary>
-internal sealed class NavList : Control
-{
-    private readonly (string id, string name, string icon)[] _items;
-    private int _sel, _over = -1;
-    private float _y, _hoverY, _hoverA;
-    public event Action<int>? Picked;
-
-    public NavList((string, string, string)[] items)
-    {
-        _items = items;
-        Font = Ui.Font(9.5f);
-        Cursor = Cursors.Hand;
-        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor | ControlStyles.ResizeRedraw, true);
-        BackColor = Color.Transparent;
-        Height = ItemH * items.Length;
-        SetStyle(ControlStyles.Selectable, true);
-        TabStop = true;
-    }
-
-    // Up and down walk the list (it holds the focus when the window opens, so the search box shows its hint).
-    protected override bool IsInputKey(Keys keyData) => keyData is Keys.Up or Keys.Down || base.IsInputKey(keyData);
-
-    protected override void OnKeyDown(KeyEventArgs e)
-    {
-        base.OnKeyDown(e);
-        int to = e.KeyCode == Keys.Down ? Math.Min(_items.Length - 1, _sel + 1) : e.KeyCode == Keys.Up ? Math.Max(0, _sel - 1) : _sel;
-        if (to == _sel) return;
-        Selected = to;
-        Picked?.Invoke(to);
-    }
-
-    private int ItemH => Dpi.S(40);
-
-    public int Selected
-    {
-        get => _sel;
-        set { _sel = value; Animate(); }
-    }
-
-    private void Animate() => UiAnim.Run(() =>
-    {
-        bool a = UiAnim.Ease(ref _y, _sel * ItemH, 15);
-        bool b = _over >= 0 && UiAnim.Ease(ref _hoverY, _over * ItemH, 22);
-        bool c = UiAnim.Ease(ref _hoverA, _over >= 0 && _over != _sel ? 1 : 0, 14);
-        Invalidate();
-        return a || b || c;
-    });
-
-    protected override void OnPaint(PaintEventArgs e)
-    {
-        var g = e.Graphics;
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        float pad = Dpi.F(4);
-        if (_hoverA > 0.01f)
-            using (var path = Ui.Round(new RectangleF(pad, _hoverY + pad, Width - pad * 2, ItemH - pad * 2), Dpi.F(10)))
-            using (var b = new SolidBrush(Color.FromArgb((int)(22 * _hoverA), 255, 255, 255)))
-                g.FillPath(b, path);
-        using (var path = Ui.Round(new RectangleF(pad, _y + pad, Width - pad * 2, ItemH - pad * 2), Dpi.F(10)))
-        using (var b = new SolidBrush(Color.FromArgb(40, 255, 255, 255)))
-            g.FillPath(b, path);
-        // A small accent bar on the left of the chosen one.
-        using (var bar = new SolidBrush(Ui.Violet))
-        using (var path = Ui.Round(new RectangleF(pad + Dpi.F(4), _y + ItemH / 2f - Dpi.F(8), Dpi.F(3), Dpi.F(16)), Dpi.F(1.5f)))
-            g.FillPath(bar, path);
-        int ip = Dpi.S(17);
-        for (int i = 0; i < _items.Length; i++)
-        {
-            float k = 1 - Math.Clamp(Math.Abs(_y - i * ItemH) / ItemH, 0, 1);
-            var col = PillButton.Mix(Ui.Dim, Ui.Text, k);
-            int y = i * ItemH;
-            g.DrawImage(UiIcons.Get(_items[i].icon, ip, col), Dpi.S(20), y + (ItemH - ip) / 2);
-            TextRenderer.DrawText(g, _items[i].name, Font, new Rectangle(Dpi.S(48), y, Width - Dpi.S(52), ItemH), col, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-        }
-    }
-
-    protected override void OnMouseMove(MouseEventArgs e)
-    {
-        int o = Math.Clamp(e.Y / ItemH, 0, _items.Length - 1);
-        if (o != _over) { if (_over < 0) _hoverY = o * ItemH; _over = o; Animate(); }
-    }
-
-    protected override void OnMouseLeave(EventArgs e) { _over = -1; Animate(); }
-
-    protected override void OnMouseClick(MouseEventArgs e)
-    {
-        int i = Math.Clamp(e.Y / ItemH, 0, _items.Length - 1);
-        if (i == _sel) return;
-        Selected = i;
-        Picked?.Invoke(i);
     }
 }
 
@@ -471,7 +470,11 @@ internal sealed class PageFade : Control
 }
 
 /// <summary>A page: a viewport that scrolls its content smoothly with the wheel, and a thin scrollbar that shows
-/// while it moves or the pointer is near it (no system scrollbar).</summary>
+/// while it moves or the pointer is near it (no system scrollbar).
+///
+/// The controls themselves never move while it scrolls: moving a page of them repaints every one, far slower than
+/// the screen, and shows the uncovered edges a moment before they are painted. Pictures of the rows slide instead
+/// (<see cref="Film"/>), and the controls are put in place underneath once it comes to rest.</summary>
 internal sealed class ScrollPage : Panel
 {
     public readonly Panel Inner = new() { BackColor = Ui.Bg, Location = Point.Empty };
@@ -481,15 +484,146 @@ internal sealed class ScrollPage : Panel
     private bool _dragBar;
     private int _dragFrom;
     private float _dragOffset;
+    private readonly Film _film;
+    private DateTime _moved;
+    private bool _sliding;
 
     public ScrollPage()
     {
         BackColor = Ui.Bg;
         DoubleBuffered = true;
         _bar = new Strip(this);
+        _film = new Film(this) { Visible = false };
         Controls.Add(_bar);
+        Controls.Add(_film);
         Controls.Add(Inner);
         _bar.BringToFront();
+    }
+
+    /// <summary>The page in motion: a picture of each row, taken as it comes into view.</summary>
+    private sealed class Film : Control
+    {
+        private readonly ScrollPage _page;
+        private readonly Dictionary<Control, Bitmap> _shots = new();
+        public int Offset;
+
+        public Film(ScrollPage page)
+        {
+            _page = page;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.Opaque, true);
+            SetStyle(ControlStyles.Selectable, false);
+            BackColor = Ui.Bg;
+        }
+
+        /// <summary>Everything drawn as one picture, with where it is on the page; a card's rows one by one.</summary>
+        private IEnumerable<(Control C, int X, int Y)> Parts()
+        {
+            foreach (Control c in _page.Inner.Controls)
+            {
+                if (c is GroupCard) foreach (Control row in c.Controls) yield return (row, c.Left + row.Left, c.Top + row.Top);
+                else yield return (c, c.Left, c.Top);
+            }
+        }
+
+        /// <summary>Has the pictures for what shows now, and one more for what comes next.</summary>
+        public void Ready()
+        {
+            bool ahead = false;
+            foreach (var (c, _, y) in Parts())
+            {
+                if (_shots.ContainsKey(c) || c.Width < 1 || c.Height < 1) continue;
+                int top = y - Offset;
+                if (top >= Height || top + c.Height <= 0)
+                {
+                    if (ahead || !_page._sliding || top > Height + Dpi.S(400) || top + c.Height < -Dpi.S(400)) continue;
+                    ahead = true;
+                }
+                var b = new Bitmap(c.Width, c.Height, PixelFormat.Format32bppPArgb);
+                PreviewPicker.Still = true;
+                try { c.DrawToBitmap(b, new Rectangle(0, 0, b.Width, b.Height)); } finally { PreviewPicker.Still = false; }
+                _shots[c] = b;
+            }
+        }
+
+        public void Clear()
+        {
+            foreach (var b in _shots.Values) b.Dispose();
+            _shots.Clear();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(Ui.Bg);
+            Ready();
+            foreach (Control c in _page.Inner.Controls)
+                if (c is GroupCard card && card.Top - Offset < Height && card.Bottom - Offset > 0)
+                {
+                    g.TranslateTransform(card.Left, card.Top - Offset);
+                    card.PaintCard(g);
+                    g.ResetTransform();
+                }
+            g.CompositingMode = CompositingMode.SourceOver;
+            foreach (var (c, x, y) in Parts())
+                if (y - Offset < Height && y - Offset + c.Height > 0 && _shots.TryGetValue(c, out var b))
+                    g.DrawImage(b, x, y - Offset, b.Width, b.Height);
+        }
+
+        // A click while it still moves: stop there, and let what's under the pointer have it.
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left) return;
+            _page.Rest();
+            var at = Cursor.Position;
+            IntPtr h = WindowFromPoint(at);
+            if (h == IntPtr.Zero || h == Handle || FromHandle(h) is not { } c) return;
+            var p = c.PointToClient(at);
+            PostMessage(h, 0x0201, (IntPtr)1, (IntPtr)((p.Y << 16) | (p.X & 0xFFFF)));   // WM_LBUTTONDOWN
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Point p);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool PostMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+
+        protected override void WndProc(ref Message m) { if (m.Msg == 0x020A) { _page.Wheel(m); return; } base.WndProc(ref m); }
+        protected override void Dispose(bool disposing) { if (disposing) Clear(); base.Dispose(disposing); }
+    }
+
+    /// <summary>Shows the page at the current offset, sliding its pictures.</summary>
+    private void Slide()
+    {
+        int top = (int)Math.Round(_offset);
+        if (top == (_sliding ? _film.Offset : -Inner.Top)) return;
+        _moved = DateTime.UtcNow;
+        if (!IsHandleCreated || !Visible) { Inner.Top = -top; return; }
+        if (!_sliding)
+        {
+            _film.Bounds = new Rectangle(0, 0, Width - _bar.Width, Height);
+            _film.Offset = -Inner.Top;
+            _film.Ready();   // (taken while the controls still show)
+            _film.Offset = top;
+            _film.BringToFront();
+            _film.Visible = _sliding = true;
+        }
+        _film.Offset = top;
+        _film.Invalidate();
+        _film.Update();
+    }
+
+    /// <summary>The controls take over from the pictures, where those stopped.</summary>
+    private void Rest()
+    {
+        if (!_sliding) return;
+        _sliding = false;
+        _offset = _target = _film.Offset;
+        Inner.Top = -_film.Offset;
+        _film.Visible = false;
+        _film.Clear();
+    }
+
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        base.OnVisibleChanged(e);
+        if (!Visible) Rest();   // (another page, or the window closed)
     }
 
     /// <summary>The scrollbar: a thin strip over the page's right margin (always empty there).</summary>
@@ -515,7 +649,7 @@ internal sealed class ScrollPage : Panel
     public void ScrollTo(float y, bool animate = true)
     {
         _target = Math.Clamp(y, 0, Max);
-        if (!animate) { _offset = _target; Inner.Top = -(int)_offset; }
+        if (!animate) { float to = _target; Rest(); _offset = _target = to; Inner.Top = -(int)_offset; }
         Kick();
     }
 
@@ -529,13 +663,14 @@ internal sealed class ScrollPage : Panel
     {
         _target = Math.Clamp(_target, 0, Max);
         bool m = UiAnim.Ease(ref _offset, _target, 13);
-        int top = -(int)Math.Round(_offset);
-        if (Inner.Top != top) Inner.Top = top;
+        if (m && Math.Abs(_target - _offset) < 0.5f) { _offset = _target; m = false; }
+        Slide();
+        if (!m && !_dragBar && (DateTime.UtcNow - _moved).TotalSeconds > 0.12) Rest();
         bool near = Visible && new Rectangle(Width - Dpi.S(16), 0, Dpi.S(16), Height).Contains(PointToClient(Cursor.Position));
         bool show = Max > 0 && (DateTime.UtcNow < _barUntil || near || _dragBar);
         bool b = UiAnim.Ease(ref _barA, show ? 1 : 0, show ? 16 : 6);
-        _bar.Invalidate();
-        return m || b || show;
+        if (b || m || _dragBar) _bar.Invalidate();
+        return m || b || show || _sliding;
     }
 
     private RectangleF Thumb
@@ -565,10 +700,14 @@ internal sealed class ScrollPage : Panel
         if (!_dragBar || Max <= 0) return;
         _target = Math.Clamp(_dragOffset + (y - _dragFrom) * Max / Math.Max(1, Height - Thumb.Height), 0, Max);
         _offset = _target;
-        Inner.Top = -(int)_offset;
+        Slide();
+        _bar.Invalidate();
     }
 
-    private void Wheel(Message m)
+    /// <summary>Scrolls on by this many pixels.</summary>
+    public void By(float pixels) => ScrollTo(_target + pixels);
+
+    internal void Wheel(Message m)
     {
         int delta = (short)((m.WParam.ToInt64() >> 16) & 0xFFFF);
         _target = Math.Clamp(_target - delta / 120f * Dpi.F(90), 0, Max);
@@ -578,6 +717,8 @@ internal sealed class ScrollPage : Panel
     protected override void OnResize(EventArgs eventargs)
     {
         base.OnResize(eventargs);
+        if (_film == null) return;
+        Rest();
         Inner.Width = Width;
         _bar.SetBounds(Width - Dpi.S(14), 0, Dpi.S(14), Height);
         _target = Math.Clamp(_target, 0, Max);

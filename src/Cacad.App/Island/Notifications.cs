@@ -63,9 +63,9 @@ public sealed class Notifications : IDisposable
             }
             catch (OperationCanceledException) { break; }
             catch (Exception ex) { Status = "error: " + ex.Message; Log(ex.ToString()); }
-            // Z3R: while you are away from the PC (no input for a minute) Windows' list is read every 5 s instead
+            // While you are away from the PC (no input for a minute) Windows' list is read every 5 s instead
             // of every 1.2 s; it is back to 1.2 s the moment you touch the keyboard or mouse.
-            int wait = Z3R.On && Features.IdleSeconds() > 60 ? 5000 : 1200;
+            int wait = Features.IdleSeconds() > 60 ? 5000 : CX2.Check(1200, 2000);
             try { await Task.Delay(wait, _stop.Token); } catch { break; }
         }
     }

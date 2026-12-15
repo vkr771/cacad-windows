@@ -5,15 +5,14 @@ namespace Cacad;
 /// <summary>Colours and helpers for the dark WinForms surfaces (settings, dialogs).</summary>
 internal static class Ui
 {
-    public static readonly Color Bg = Color.FromArgb(20, 20, 22);
-    public static readonly Color Card = Color.FromArgb(30, 30, 33);
+    public static readonly Color Bg = Color.FromArgb(0, 0, 0);
+    public static readonly Color Card = Color.FromArgb(19, 20, 23);
     public static readonly Color Line = Color.FromArgb(44, 44, 49);
     public static readonly Color Text = Color.FromArgb(239, 237, 232);
     public static readonly Color Dim = Color.FromArgb(150, 150, 158);
     public static readonly Color Knob = Color.FromArgb(58, 58, 64);
     public static readonly Color Accent = Color.FromArgb(239, 237, 232);
-    public static readonly Color Violet = Color.FromArgb(139, 124, 255);   // the settings window's accent
-    public static readonly Color Side = Color.FromArgb(15, 15, 17);        // the settings sidebar
+    public static readonly Color Blue = Color.FromArgb(46, 144, 226);      // the settings window's accent
 
     public static Font Font(float size, FontStyle style = FontStyle.Regular)
         => Fonts.UiFont(size, style) ?? new Font("Segoe UI", size, style);
@@ -74,6 +73,14 @@ internal sealed class Segmented : Control
     }
 
     public void SetValue(string v) { Value = v; Slide(); }
+
+    /// <summary>Only as wide as its buttons, when they fit on one line, so they end where the row does.</summary>
+    public Segmented Snug()
+    {
+        float w = _items.Sum(i => TextRenderer.MeasureText(i.label, Font).Width + Dpi.F(22)) + Dpi.F(4) * (_items.Length - 1);
+        if (w < Width) Width = (int)Math.Ceiling(w) + 1;
+        return this;
+    }
 
     private void Measure(Graphics g)
     {
@@ -183,7 +190,7 @@ internal sealed class Toggle : Control
         var r = new RectangleF(0.5f, 0.5f, Width - 1, Height - 1);
         using (var path = Ui.Round(r, r.Height / 2))
         {
-            using var track = new SolidBrush(PillButton.Mix(Ui.Knob, Ui.Violet, _k));
+            using var track = new SolidBrush(PillButton.Mix(Ui.Knob, Ui.Blue, _k));
             g.FillPath(track, path);
         }
         // The knob stretches a little mid-travel, like a drop of liquid.
@@ -242,9 +249,9 @@ internal sealed class ValueSlider : Control
         var t = Track;
         float k = (Value - _min) / (float)(_max - _min);
         using (var p = Ui.Round(t, t.Height / 2)) { using var b = new SolidBrush(Ui.Knob); g.FillPath(b, p); }
-        using (var p = Ui.Round(new RectangleF(t.X, t.Y, Math.Max(t.Height, t.Width * k), t.Height), t.Height / 2)) { using var b = new SolidBrush(Ui.Violet); g.FillPath(b, p); }
+        using (var p = Ui.Round(new RectangleF(t.X, t.Y, Math.Max(t.Height, t.Width * k), t.Height), t.Height / 2)) { using var b = new SolidBrush(Ui.Blue); g.FillPath(b, p); }
         float cx = t.X + t.Width * k, rad = Dpi.F(7) + Dpi.F(2) * _hover;
-        if (_hover > 0.01f) using (var halo = new SolidBrush(Color.FromArgb((int)(45 * _hover), Ui.Violet))) g.FillEllipse(halo, cx - rad - Dpi.F(5), Height / 2f - rad - Dpi.F(5), (rad + Dpi.F(5)) * 2, (rad + Dpi.F(5)) * 2);
+        if (_hover > 0.01f) using (var halo = new SolidBrush(Color.FromArgb((int)(45 * _hover), Ui.Blue))) g.FillEllipse(halo, cx - rad - Dpi.F(5), Height / 2f - rad - Dpi.F(5), (rad + Dpi.F(5)) * 2, (rad + Dpi.F(5)) * 2);
         using (var b = new SolidBrush(Color.White)) g.FillEllipse(b, cx - rad, Height / 2f - rad, rad * 2, rad * 2);
         TextRenderer.DrawText(g, _format(Value), Font, new Rectangle((int)t.Right + Dpi.S(10), 0, Width - (int)t.Right - Dpi.S(10), Height), PillButton.Mix(Ui.Dim, Ui.Text, _hover),
             TextFormatFlags.Right | TextFormatFlags.VerticalCenter);

@@ -26,6 +26,13 @@ public static class AppIcons
         return img;
     }
 
+    /// <summary>Lets go of every icon but <paramref name="inUse"/> (window thread). What's dropped is freed with the next
+    /// collection, so anything still holding one isn't left with a dead picture.</summary>
+    public static void LetGo(HashSet<SKImage> inUse)
+    {
+        foreach (var k in Cache.Where(e => !inUse.Contains(e.Value)).Select(e => e.Key).ToList()) Cache.Remove(k);
+    }
+
     public static void Forget(string path)
     {
         foreach (var k in Cache.Keys.Where(k => k.StartsWith(path + "|", StringComparison.OrdinalIgnoreCase)).ToList()) Cache.Remove(k);

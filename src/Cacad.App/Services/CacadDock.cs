@@ -27,6 +27,8 @@ public sealed partial class CacadDock : IDisposable
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private double _last, _appsAt = -9, _sysAt = -9, _hideAt = -9, _fsAt = -9, _zAt = -9;
     private bool _on, _fullscreen;
+    private IntPtr _tray;
+    private double _eager = -9;                  // windows are coming and going: look often until then
     private int _errors;
 
     public CacadDock(IslandWindow w)
@@ -38,6 +40,8 @@ public sealed partial class CacadDock : IDisposable
             try { Tick(); }
             catch (Exception ex) { if (_errors++ < 5) try { File.AppendAllText(Path.Combine(SettingsStore.DataDir, "dock.log"), $"{DateTime.Now:HH:mm:ss} {ex}" + Environment.NewLine); } catch { } }
         };
+        CX2.Changed += () => { Wake(); _win?.Redraw(); };
+        System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += NetChanged;
         // Mend what an earlier cacad left behind if it was killed with the bar on.
         if (!S.TaskbarDock && S.DockPid != 0) GiveBack(S);
         Apply();
@@ -49,7 +53,8 @@ public sealed partial class CacadDock : IDisposable
         if (want && !_on) Start();
         else if (!want && _on) Stop();
         _win?.KeepOnTop();
-        _win?.Invalidate();
+        _win?.Redraw();
+        Wake();
     }
 
     // ================= taking over and giving back =================
@@ -73,6 +78,8 @@ public sealed partial class CacadDock : IDisposable
         _win.Place();
         _win.Show();
         _appsAt = _sysAt = -9;
+        NetChanged(null, EventArgs.Empty);
+        _timer.Interval = 15;
         _timer.Start();
     }
 
@@ -82,6 +89,7 @@ public sealed partial class CacadDock : IDisposable
         _timer.Stop();
         try { _win?.Close(); _win?.Dispose(); } catch { }
         _win = null;
+        Wallpaper.LetGo();
         GiveBack(S);
     }
 
@@ -138,37 +146,74 @@ public sealed partial class CacadDock : IDisposable
     public void Dispose()
     {
         Restore();
+        System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged -= NetChanged;
         _timer.Dispose();
         if (Instance == this) Instance = null;
     }
 
     // ================= the frame =================
 
+    /// <summary>Something is about to move: frames at full speed from the next one on. It slows down again by itself.</summary>
+    public void Wake() { if (_on && _timer.Interval > 30) _timer.Interval = 15; }
+
+    /// <summary>A window opened, closed or came forward (Windows tells the bar).</summary>
+    public void WindowsChanged()
+    {
+        // Now, and often for a moment: a new window has no icon, title or place yet when the word comes.
+        _appsAt = -9;
+        _eager = _clock.Elapsed.TotalSeconds + 1.5;
+        Wake();
+    }
+
     private void Tick()
     {
         if (_win == null) return;
         double now = _clock.Elapsed.TotalSeconds, dt = Math.Clamp(now - _last, 0.001, 0.05);
+        // The first frame after a rest is an ordinary one, not a leap.
+        if (_timer.Interval > 30) dt = Math.Min(dt, 0.016);
         _last = now;
 
         // Explorer shows its taskbar again now and then (the Start menu, a new screen): keep it hidden.
         if (now - _hideAt > 0.1)
         {
             _hideAt = now;
-            IntPtr tray = FindWindow("Shell_TrayWnd", null);
-            if (tray != IntPtr.Zero && IsWindowVisible(tray)) ShowWindow(tray, SW_HIDE);
+            if (!IsWindow(_tray)) _tray = FindWindow("Shell_TrayWnd", null);
+            if (_tray != IntPtr.Zero && IsWindowVisible(_tray)) ShowWindow(_tray, SW_HIDE);
         }
         if (now - _fsAt > 0.5)
         {
             _fsAt = now;
             bool fs = Fullscreen.Active(Screen.PrimaryScreen!.Bounds);
-            if (fs != _fullscreen) { _fullscreen = fs; if (fs) _win.Hide(); else _win.Show(); }
+            if (fs != _fullscreen) { _fullscreen = fs; if (fs) { _win.Hide(); _win.LetGo(); } else { _win.Show(); _win.Redraw(); } }
         }
-        if (_fullscreen) return;
+        if (_fullscreen) { Pace(250); return; }
         if (now - _zAt > 1) { _zAt = now; _win.KeepOnTop(); }
-        if (now - _appsAt > 0.25) { _appsAt = now; RefreshApps(); }
+        double since = now - _appsAt;
+        if (since > (now < _eager ? 0.25 : CX2.TaskbarLook) || since > 0.1 && GetForegroundWindow() != Foreground) { _appsAt = now; RefreshApps(); }
         if (now - _sysAt > 2) { _sysAt = now; RefreshSystem(); }
         WatchOverflow(now);
         _win.Frame(now, dt);
+        Pace(_win.Moving ? CX2.TaskbarMoving(_win.PaintMs) : (int)Math.Clamp(_win.Wait * 1000, 15, CX2.TaskbarRest));
+    }
+
+    private void Pace(int ms) { if (_timer.Interval != ms) _timer.Interval = ms; }
+
+    /// <summary>Lets go of icons and lists that can be read again: what Command found, the pins looked up for the
+    /// picker, icons of apps no longer on the bar. <paramref name="icons"/>: only the icons.</summary>
+    public static void LetGo(bool icons = false)
+    {
+        var keep = new HashSet<SKImage>(ReferenceEqualityComparer.Instance);
+        if (Instance is { } d)
+        {
+            if (d._picker is not { IsDisposed: false, Visible: true }) d._identities.Clear();
+            if (d.Found.Count == 0)
+            {
+                d._foundCache.Clear();
+                if (!icons) _allApps = null;
+            }
+            foreach (var a in d.Apps.Concat(d.Found)) if (a.Icon != null) keep.Add(a.Icon);
+        }
+        AppIcons.LetGo(keep);
     }
 
     // ================= apps =================
@@ -614,7 +659,8 @@ public sealed partial class CacadDock : IDisposable
         Apps.Clear();
         RefreshApps();
         foreach (var x in Apps) if (keep.TryGetValue(x.Key, out var v)) x.Appear.Snap(v);
-        _win?.Invalidate();
+        _win?.Redraw();
+        Wake();
     }
 
     private PinPicker? _picker;
@@ -676,7 +722,21 @@ public sealed partial class CacadDock : IDisposable
     public float BatteryLevel = 1;
     public bool HasBattery, Charging;
 
-    private void RefreshSystem()
+    private int _netLooking;
+
+    /// <summary>The network came, went or changed. Asking Windows which one it is takes a good 60 ms, so not on the
+    /// window's thread.</summary>
+    private void NetChanged(object? sender, EventArgs e)
+    {
+        if (!_on || Interlocked.Exchange(ref _netLooking, 1) == 1) return;
+        Task.Run(async () =>
+        {
+            try { LookAtNet(); await Task.Delay(1500); LookAtNet(); }   // again once it has settled
+            finally { Volatile.Write(ref _netLooking, 0); }
+        });
+    }
+
+    private void LookAtNet()
     {
         try
         {
@@ -689,6 +749,14 @@ public sealed partial class CacadDock : IDisposable
                 : up.Any(n => n.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Ethernet) ? "ethernet" : "off";
         }
         catch { }
+    }
+
+    private int _netTurn;
+
+    private void RefreshSystem()
+    {
+        // Windows says when the network changes; a look every half minute is for the times it doesn't.
+        if (++_netTurn % 15 == 0) NetChanged(null, EventArgs.Empty);
         var ps = SystemInformation.PowerStatus;
         HasBattery = ps.BatteryChargeStatus != BatteryChargeStatus.NoSystemBattery && ps.BatteryChargeStatus != BatteryChargeStatus.Unknown;
         BatteryLevel = Math.Clamp(ps.BatteryLifePercent, 0, 1);
@@ -757,6 +825,7 @@ public sealed partial class CacadDock : IDisposable
     [DllImport("user32.dll")] private static extern IntPtr GetWindowLongPtr(IntPtr h, int i);
     [DllImport("user32.dll")] private static extern IntPtr GetClassLongPtr(IntPtr h, int i);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr h);
     [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr h);
     [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr h, int cmd);
     [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr h, int cmd);
@@ -860,13 +929,25 @@ internal sealed partial class DockWindow : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
+        _shellMsg = RegisterWindowMessage("SHELLHOOK");
+        RegisterShellHookWindow(Handle);
         Place();
+    }
+
+    // Windows tells taskbars when windows open, close and come forward.
+    private uint _shellMsg;
+
+    protected override void WndProc(ref Message m)
+    {
+        if (_shellMsg != 0 && m.Msg == _shellMsg && ((int)m.WParam & 0x7FFF) is 1 or 2 or 4 or 13 or 14) _d.WindowsChanged();   // created, destroyed, activated, replaced
+        base.WndProc(ref m);
     }
 
     protected override void OnHandleDestroyed(EventArgs e)
     {
         if (_registered) CacadDock.UnregisterBar(Handle);
         _registered = false;
+        DeregisterShellHookWindow(Handle);
         base.OnHandleDestroyed(e);
     }
 
@@ -1107,10 +1188,80 @@ internal sealed partial class DockWindow : Form
         moving |= _volA.Step(dt);
         NoteShape(HashCode.Combine(type, (int)leftBubble.Left, (int)leftBubble.Right, (int)rightBubble.Left, (int)rightBubble.Right, (int)(_show.Value * 50), (int)(_blobA.Value * 40), (int)_blobX.Value / 4));
         if (!Dots) GlassFrame(now, moving);
-        if (!moving && !_dirty && now - _paintAt < (Dots ? DotRest : 0.5)) return;
+        if (!Due(now, moving, cur, my >= _roomH)) return;
+        Paint(leftBubble, rightBubble, bubbleH, icon, sys, slot, s);
+        Painted();
+    }
+
+    // ---------- when to draw ----------
+
+    /// <summary>Something moves, or a hand is on the bar: frames at full speed. Otherwise the next one is wanted in
+    /// <see cref="Wait"/> seconds.</summary>
+    public bool Moving { get; private set; }
+    public double Wait { get; private set; } = Never;
+    /// <summary>How long a frame takes to draw here (ms, smoothed).</summary>
+    public double PaintMs { get; private set; } = 2;
+
+    private Point _cur;
+    private double _lookAt = -9;
+    private int _look;
+    private long _paintStart;
+
+    /// <summary>Draw the bar again soon, whatever it shows.</summary>
+    public void Redraw() => _dirty = true;
+
+    /// <summary>Whether this frame has anything new to draw. <paramref name="inReach"/>: the cursor's height is the bar's.</summary>
+    private bool Due(double now, bool moving, Point cur, bool inReach)
+    {
+        bool hand = _dragging || _volDrag || cur != _cur && inReach && Bounds.Contains(cur);
+        _cur = cur;
+        if (hand) CX2.Touched();
+        Moving = moving || _dirty || hand;
+        Wait = _show.Value < 0.01 ? Never : Ambient;   // (tucked away: nobody sees it move)
+        bool draw = Moving || now - _paintAt >= Wait - 0.004;
+        if (!draw && now - _lookAt >= 0.5)
+        {
+            // Still: only if what it shows has changed (the time, the battery, an icon), with a frame now and then regardless.
+            _lookAt = now;
+            int look = Look();
+            draw = look != _look || now - _paintAt > 10;
+            _look = look;
+        }
+        if (!draw) return false;
         _dirty = false;
         _paintAt = now;
-        Paint(leftBubble, rightBubble, bubbleH, icon, sys, slot, s);
+        _paintStart = Stopwatch.GetTimestamp();
+        return true;
+    }
+
+    private void Painted() => PaintMs += (Stopwatch.GetElapsedTime(_paintStart).TotalMilliseconds - PaintMs) * 0.1;
+
+    /// <summary>Everything the bar shows that doesn't move, as one number.</summary>
+    private int Look()
+    {
+        var h = new HashCode();
+        var set = _d.Settings;
+        h.Add(Type); h.Add(set.TaskbarStyle); h.Add(set.TaskbarTintPct); h.Add(set.DockHover);
+        h.Add(_d.Net); h.Add(_d.HasBattery); h.Add(_d.Charging); h.Add((int)Math.Round(_d.BatteryLevel * 100));
+        h.Add(_d.Muted); h.Add((int)Math.Round(_d.Volume * 100));
+        foreach (var a in _shown) { h.Add(a.Icon is { } i ? System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(i) : 0); h.Add(a.Windows.Count); }
+        if (Dots)
+        {
+            var t = DateTime.Now;
+            h.Add(t.Minute); h.Add(t.Hour); h.Add(t.Day);
+            if (Type == "modules") h.Add(t.Second / 5);
+            if (Type == "board") h.Add(DisplayText);
+            h.Add(Playing);
+        }
+        return h.ToHashCode();
+    }
+
+    /// <summary>Hidden for now (a game, a film): its picture and its glass can go.</summary>
+    public void LetGo()
+    {
+        DisposeGlass();
+        Free();
+        _dirty = true;
     }
 
     private float _mx;
@@ -1260,6 +1411,9 @@ internal sealed partial class DockWindow : Form
         {
             using var lp = new SKPaint { Color = SKColors.White.WithAlpha((byte)(255 * Math.Clamp(_ghost.Value, 0, 1))),
                 ImageFilter = SKImageFilter.CreateDropShadow(0, 1.5f * s, 3 * s, 3 * s, SKColors.Black.WithAlpha(150)) };
+            // Only as big as the icons and their shadows: over the whole window it took five times as long.
+            c.Save();
+            c.ClipRect(new SKRect(leftB.Left - 12 * s, leftB.Top - 26 * s, rightB.Right + 12 * s, leftB.Bottom + 12 * s));
             c.SaveLayer(lp);
         }
 
@@ -1382,7 +1536,7 @@ internal sealed partial class DockWindow : Form
             }
         }
 
-        if (ghost) c.Restore();
+        if (ghost) { c.Restore(); c.Restore(); }
     }
 
     /// <summary>Thin lines between Start, the apps and the tray (one-bar types).</summary>
@@ -1454,6 +1608,7 @@ internal sealed partial class DockWindow : Form
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
+        _d.Wake();
         if (_volA.Value > 0.5 && SKRect.Inflate(_volR, 0, 4 * Scale).Contains(e.X, e.Y))
         {
             if (e.Button == MouseButtons.Left) { _volDrag = true; VolumeAt(e.X); }
@@ -1478,6 +1633,7 @@ internal sealed partial class DockWindow : Form
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
+        _d.Wake();
         if (_volDrag) VolumeAt(e.X);
         if (_dragApp != null && !_dragging && MouseButtons == MouseButtons.Left && Math.Abs(e.X - _dragStart) > 6 * Scale)
         {
@@ -1491,6 +1647,7 @@ internal sealed partial class DockWindow : Form
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
+        _d.Wake();
         if (_volDrag) { _volDrag = false; _dirty = true; return; }
         if (_dragging)
         {
@@ -1544,6 +1701,7 @@ internal sealed partial class DockWindow : Form
     protected override void OnMouseWheel(MouseEventArgs e)
     {
         base.OnMouseWheel(e);
+        _d.Wake();
         int i = TargetAt(e.Location);
         bool onSlider = _volA.Value > 0.5 && SKRect.Inflate(_volR, 0, 4 * Scale).Contains(e.X, e.Y);
         if (onSlider || i >= 0 && _targets[i].Kind == "volume") { _d.Nudge(e.Delta > 0 ? 0.02f : -0.02f); if (i >= 0) _tip = TipFor(_targets[i]); _dirty = true; }
@@ -1637,6 +1795,11 @@ internal sealed partial class DockWindow : Form
         base.Dispose(disposing);
     }
 
+    protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); _d.Wake(); }
+
     [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr h);
+    [DllImport("user32.dll")] private static extern bool RegisterShellHookWindow(IntPtr h);
+    [DllImport("user32.dll")] private static extern bool DeregisterShellHookWindow(IntPtr h);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern uint RegisterWindowMessage(string name);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int n);
 }

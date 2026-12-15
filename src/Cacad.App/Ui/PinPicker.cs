@@ -158,5 +158,7 @@ internal sealed class PinPicker : Form
     {
         if (disposing) foreach (var b in _icons.Values) b?.Dispose();
         base.Dispose(disposing);
+        // Every app's icon was loaded for the list: only the bar's own are still needed.
+        if (disposing) CacadDock.LetGo(icons: true);
     }
 }
